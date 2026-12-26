@@ -162,8 +162,8 @@
   border-radius: 0.875rem;
 }
 
-/* On a phone each row of a table becomes a block: its first cell a heading, the rest labelled lines. */
-@media (width < 40rem) {
+/* On a small screen each row of a table becomes a block: its first cell a heading, the rest labelled lines. */
+@media (width < 56rem) {
   .stack-table,
   .stack-table tbody,
   .stack-table tr {
@@ -177,7 +177,7 @@
     clip-path: inset(50%);
   }
   .stack-table tr {
-    padding: 1rem 1.25rem;
+    padding: 1rem calc(var(--spacing) * 5);
     border-bottom: 1px solid var(--border);
   }
   .stack-table tr:last-child {
@@ -187,6 +187,8 @@
     display: flex;
     justify-content: space-between;
     gap: 1.5rem;
+    width: auto;
+    max-width: none;
     padding: 0.25rem 0;
     border: 0;
     text-align: right;
@@ -204,5 +206,12 @@
     content: attr(data-label);
     flex: none;
     color: var(--muted-foreground);
+  }
+}
+
+/* Matches the padding of the panel around it. */
+@media (40rem <= width < 56rem) {
+  .stack-table tr {
+    padding-inline: calc(var(--spacing) * 6);
   }
 }

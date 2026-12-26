@@ -27,10 +27,13 @@ export const Quiet = ({ className, children }: { className?: string; children: R
   <p className={cn("max-w-[68ch] text-sm text-muted-foreground", className)}>{children}</p>
 );
 
-/** The working area beside a narrower column of reference material. The narrow one follows on a phone. */
-export const Columns = ({ main, side }: { main: ReactNode; side: ReactNode }) => (
-  <div className="mt-6 grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_21rem]">
+/**
+ * The working area beside a narrower column of reference material, which follows it on smaller screens. `tables`
+ * keeps the working area full width for longer, so its amounts aren't cut off.
+ */
+export const Columns = ({ main, side, tables }: { main: ReactNode; side: ReactNode; tables?: boolean }) => (
+  <div className={`mt-6 grid items-start gap-6 ${tables ? "min-[90rem]:grid-cols-[minmax(0,1fr)_21rem]" : "xl:grid-cols-[minmax(0,1fr)_21rem]"}`}>
     <div className="grid min-w-0 gap-6">{main}</div>
-    <div className="grid min-w-0 gap-6 md:max-xl:grid-cols-2 md:max-xl:items-start">{side}</div>
+    <div className={`grid min-w-0 items-start gap-6 md:grid-cols-2 ${tables ? "min-[90rem]:grid-cols-1" : "xl:grid-cols-1"}`}>{side}</div>
   </div>
 );

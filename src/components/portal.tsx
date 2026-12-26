@@ -24,19 +24,19 @@ const ROLE: Record<Role, string> = { prudent: "Prudent", investor: "Investor", i
 export function Portal({ role, children }: { role: Role; children: ReactNode }) {
   return (
     <>
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-ink px-4 pt-4 pb-3 text-white sm:px-6 lg:fixed lg:inset-y-0 lg:left-0 lg:z-20 lg:w-64 lg:flex-col lg:flex-nowrap lg:items-stretch lg:gap-0 lg:overflow-y-auto lg:p-4 dark:lg:border-r">
-        <Link href={HOME_PATH[role]} className="flex items-center gap-2.5 rounded-lg font-semibold tracking-tight outline-offset-4 focus-visible:outline-2 focus-visible:outline-white lg:px-2 lg:pt-2 lg:pb-7">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-ink px-4 pt-4 pb-3 text-white sm:px-6 xl:fixed xl:inset-y-0 xl:left-0 xl:z-20 xl:w-64 xl:flex-col xl:flex-nowrap xl:items-stretch xl:gap-0 xl:overflow-y-auto xl:p-4 dark:xl:border-r">
+        <Link href={HOME_PATH[role]} className="flex items-center gap-2.5 rounded-lg font-semibold tracking-tight outline-offset-4 focus-visible:outline-2 focus-visible:outline-white xl:px-2 xl:pt-2 xl:pb-7">
           <LogoMark />Prudent Monitoring
         </Link>
-        <nav aria-label="Main" className="order-last -mx-1 w-full overflow-x-auto lg:order-none lg:mx-0 lg:w-auto lg:overflow-visible">
+        <nav aria-label="Main" className="order-last -mx-1 w-full overflow-x-auto xl:order-none xl:mx-0 xl:w-auto xl:overflow-visible">
           <Suspense fallback={<PlainNavLinks links={LINKS[role]} />}><NavLinks links={LINKS[role]} /></Suspense>
         </nav>
-        <div className="ml-auto flex items-center gap-3 lg:mt-auto lg:ml-0 lg:flex-col lg:items-stretch lg:gap-2 lg:border-t lg:border-white/12 lg:pt-4">
+        <div className="ml-auto flex items-center gap-3 xl:mt-auto xl:ml-0 xl:flex-col xl:items-stretch xl:gap-2 xl:border-t xl:border-white/12 xl:pt-4">
           <Suspense fallback={null}><SignedInAs role={role} /></Suspense>
           <SignOutButton />
         </div>
       </header>
-      <main className="flex-1 lg:pl-64">
+      <main className="flex-1 xl:pl-64">
         <div className="mx-auto w-full max-w-[84rem] px-4 py-8 sm:px-6 lg:px-10 lg:py-10">{children}</div>
       </main>
     </>
@@ -46,13 +46,13 @@ export function Portal({ role, children }: { role: Role; children: ReactNode }) 
 async function SignedInAs({ role }: { role: Role }) {
   const { name, organization } = await requireRole(role);
   return (
-    <div className="flex min-w-0 items-center gap-3 lg:px-2 lg:py-1">
+    <div className="flex min-w-0 items-center gap-3 xl:px-2 xl:py-1">
       <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full bg-white/12 text-sm font-semibold">
         {name.split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase()}
       </span>
-      <p className="min-w-0 text-xs text-white/65 max-sm:sr-only">
+      <p className="min-w-0 text-xs text-white/65 max-sm:sr-only [&_strong]:block [&_strong]:truncate [&_strong]:text-sm [&_strong]:font-medium [&_strong]:text-white">
         <span className="sr-only">Signed in as </span>
-        <strong className="block truncate text-sm font-medium text-white">{name}</strong>
+        <strong>{name}</strong>
         <span className="block truncate">{organization && organization.name !== name ? organization.name : ROLE[role]}</span>
       </p>
     </div>

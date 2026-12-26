@@ -8,6 +8,6 @@ export const Facts = ({ title, action, children }: { title: string; action?: Rea
 export const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex justify-between gap-6 border-b py-3 last:border-b-0">
     <dt className="text-muted-foreground">{label}</dt>
-    <dd className="min-w-0 text-right font-medium [&_span]:font-normal">{children}</dd>
+    <dd className="max-w-3/5 shrink-0 text-right font-medium [&_span]:font-normal">{children}</dd>
   </div>
 );

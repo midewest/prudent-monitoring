@@ -67,6 +67,7 @@ async function Details({ params }: Pick<PageProps<"/prudent/transactions/[id]">,
         <ProcurementPanel transaction={transaction} terms={<TextLink href={`/prudent/transactions/${id}/terms`} className="block font-normal">Change monitoring terms</TextLink>} />
       </div>
       <Columns
+        tables
         main={(
           <>
             <RiskAlerts
@@ -127,8 +128,8 @@ function Reports({ transaction, reports }: { transaction: Transaction; reports: 
             <tbody>
               {reports.map((report) => (
                 <Tr key={report.id}>
-                  <Td>
-                    <TextLink href={`/prudent/reports/${report.id}`} className="block max-w-72 truncate font-medium max-sm:max-w-full">{report.summary || "No summary"}</TextLink>
+                  <Td fill>
+                    <TextLink href={`/prudent/reports/${report.id}`} className="block truncate font-medium">{report.summary || "No summary"}</TextLink>
                     <span className="block text-muted-foreground">Drafted {formatDate(report.createdAt)}</span>
                   </Td>
                   <Td label="Status"><ReportStatus status={report.status} /></Td>

@@ -57,7 +57,7 @@ export async function PartyTransaction({ role, id }: { role: Party; id: string }
                     <tbody>
                       {reports.map((report) => (
                         <Tr key={report.id}>
-                          <Td><TextLink href={`/${role}/reports/${report.id}`} className="block max-w-96 truncate font-medium max-sm:max-w-full">{report.summary || "No summary"}</TextLink></Td>
+                          <Td fill><TextLink href={`/${role}/reports/${report.id}`} className="block truncate font-medium">{report.summary || "No summary"}</TextLink></Td>
                           <Td amount label="Verified volume">
                             <span>
                               {report.reportedVolume === null ? "Not measured" : formatVolume(report.reportedVolume, unit)}

@@ -7,7 +7,7 @@ export function PageHeader({ back, title, status, actions, children }: {
   back?: { href: string; label: string }; title: string; status?: ReactNode; actions?: ReactNode; children?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
+    <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-5 lg:flex-nowrap">
       <div className="min-w-0">
         {back && (
           <TextLink href={back.href} className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
@@ -20,7 +20,7 @@ export function PageHeader({ back, title, status, actions, children }: {
         </div>
         {children && <p className="mt-1.5 max-w-[72ch] text-base text-muted-foreground">{children}</p>}
       </div>
-      {actions && <div className="flex flex-wrap gap-3">{actions}</div>}
+      {actions && <div className="flex shrink-0 flex-wrap gap-3">{actions}</div>}
     </div>
   );
 }
