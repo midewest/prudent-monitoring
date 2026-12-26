@@ -12,9 +12,9 @@ export type TimelineItem = {
 
 /** What happened and when, newest first. */
 export const Timeline = ({ items }: { items: TimelineItem[] }) => (
-  <ol className="mt-3 border-t text-sm">
+  <ol className="card mt-3 px-5 text-sm">
     {items.map((item) => (
-      <li key={item.id} className="grid gap-x-8 gap-y-1 border-b py-3 sm:grid-cols-[13rem_1fr]">
+      <li key={item.id} className="grid gap-x-8 gap-y-1 border-b py-3 last:border-b-0 sm:grid-cols-[13rem_1fr]">
         <p className="text-muted-foreground">
           <time dateTime={item.at}>{formatDateTime(item.at)}</time>
           {item.by && <span className="block">{item.by}</span>}

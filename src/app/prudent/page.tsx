@@ -49,6 +49,7 @@ function ByInvestor({ transactions }: { transactions: Transaction[] }) {
   const investors = [...Map.groupBy(transactions, (t) => t.investor.id).values()]
     .map((theirs) => ({ ...theirs[0].investor, count: theirs.length, ...portfolioTotals(theirs) }))
     .sort((a, b) => a.name.localeCompare(b.name));
+  const largest = Math.max(...investors.map((investor) => investor.outstanding), 1);
   return (
     <section className="mt-10">
       <h2 className="text-lg font-semibold">Exposure by investor</h2>
@@ -59,7 +60,13 @@ function ByInvestor({ transactions }: { transactions: Transaction[] }) {
         <tbody>
           {investors.map((investor) => (
             <tr key={investor.id}>
-              <Td>{investor.name}</Td>
+              <Td>
+                <span className="font-medium">{investor.name}</span>
+                {/* How this investor's exposure compares with the largest. The amounts say the same. */}
+                <span aria-hidden className="mt-2 block h-2 w-48 overflow-hidden rounded-full bg-muted">
+                  <span className="block h-full rounded-full bg-linear-to-r from-brand to-brand-bright" style={{ width: `${(investor.outstanding / largest) * 100}%` }} />
+                </span>
+              </Td>
               <Td amount>{investor.count}</Td>
               <Td amount>{formatNaira(investor.deployed)}</Td>
               <Td amount>{formatNaira(investor.repaid)}</Td>

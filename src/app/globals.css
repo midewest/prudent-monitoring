@@ -1,30 +1,41 @@
 @import "tailwindcss";
 
-/* shadcn/ui's token names, with this project's neutral colours, one accent (link, ring) and status colours. */
+/*
+ * One accent, electric blue, used boldly; near-black ink, white and neutral grey around it.
+ * Green, amber and red mean status and nothing else, and always come with an icon or words.
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f3f4f9;
+  --card: #ffffff;
+  --foreground: #0b0d17;
   --popover: #ffffff;
-  --popover-foreground: #171717;
-  --primary: #171717;
+  --popover-foreground: #0b0d17;
+  --primary: #2b37f5;
   --primary-foreground: #ffffff;
-  --secondary: #efefef;
-  --secondary-foreground: #171717;
-  --muted: #f5f5f5;
-  --muted-foreground: #595959;
-  --accent: #efefef;
-  --accent-foreground: #171717;
-  --border: #e2e2e2;
-  --input: #8a8a8a;
-  --ring: #1f4fd8;
-  --link: #1f4fd8;
-  /* Status only. Always shown with an icon or words. */
-  --good: #006c10;
-  --destructive: #b3261e;
+  --secondary: #e7e9fb;
+  --secondary-foreground: #171d78;
+  --muted: #ebedf4;
+  --muted-foreground: #555a6e;
+  --accent: #e9ebff;
+  --accent-foreground: #131a8c;
+  --border: #dde0ec;
+  --input: #848a9f;
+  --ring: #2b37f5;
+  --link: #1f2bd6;
+  /* The accent's own shades, the same in light and dark. */
+  --brand: #2b37f5;
+  --brand-deep: #121784;
+  --brand-bright: #6ea8ff;
+  --ink: #090b17;
+  --grid: rgb(43 55 245 / 0.09);
+  /* Status only. */
+  --good: #04701a;
+  --destructive: #bb2317;
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
@@ -40,32 +51,41 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-link: var(--link);
+  --color-brand: var(--brand);
+  --color-brand-deep: var(--brand-deep);
+  --color-brand-bright: var(--brand-bright);
+  --color-ink: var(--ink);
   --color-good: var(--good);
   --color-destructive: var(--destructive);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-body);
+  --font-display: var(--font-heading);
   --font-mono: var(--font-geist-mono);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-    --popover: #141414;
-    --popover-foreground: #ededed;
-    --primary: #ededed;
-    --primary-foreground: #0a0a0a;
-    --secondary: #262626;
-    --secondary-foreground: #ededed;
-    --muted: #1c1c1c;
-    --muted-foreground: #a3a3a3;
-    --accent: #262626;
-    --accent-foreground: #ededed;
-    --border: #2e2e2e;
-    --input: #757575;
-    --ring: #8fb0ff;
-    --link: #8fb0ff;
-    --good: #53c556;
-    --destructive: #ff8f8c;
+    --background: #080a13;
+    --card: #11141f;
+    --foreground: #eceef8;
+    --popover: #151927;
+    --popover-foreground: #eceef8;
+    --primary: #7a85ff;
+    --primary-foreground: #0a0c1c;
+    --secondary: #1f2338;
+    --secondary-foreground: #d6daff;
+    --muted: #1a1e2d;
+    --muted-foreground: #a4a9be;
+    --accent: #1b2150;
+    --accent-foreground: #cfd4ff;
+    --border: #272c41;
+    --input: #6c728f;
+    --ring: #8f99ff;
+    --link: #9ea8ff;
+    --brand: #3d49ff;
+    --ink: #04050c;
+    --grid: rgb(122 133 255 / 0.1);
+    --good: #52d06c;
+    --destructive: #ff8e84;
   }
 }
 
@@ -74,11 +94,75 @@
     border-color: var(--border);
   }
   body {
-    background: var(--background);
+    background-color: var(--background);
+    background-image: radial-gradient(var(--grid) 1px, transparent 1px);
+    background-size: 22px 22px;
     color: var(--foreground);
-    font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+    font-family: var(--font-body), Arial, Helvetica, sans-serif;
   }
   :focus-visible {
     outline-color: var(--ring);
   }
+}
+
+/* A raised white surface. */
+@utility card {
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgb(9 11 23 / 0.05), 0 18px 36px -28px rgb(18 23 132 / 0.45);
+}
+
+/* Diagonal lines in the current colour: the part of a bar that is missing. */
+@utility hatch {
+  background-image: repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 6px);
+}
+
+/* Headings are styled here so that every page shares them. Not in a layer, so they beat utility classes. */
+main h1 {
+  font-family: var(--font-heading), var(--font-body), sans-serif;
+  font-size: clamp(1.9rem, 1.2rem + 2.4vw, 2.75rem);
+  font-weight: 750;
+  letter-spacing: -0.028em;
+  line-height: 1.05;
+}
+main h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: var(--font-heading), var(--font-body), sans-serif;
+  font-size: 1.3rem;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+}
+main h2::before {
+  content: "";
+  width: 0.5rem;
+  height: 1.1rem;
+  flex: none;
+  border-radius: 3px;
+  background: linear-gradient(180deg, var(--brand-bright), var(--brand));
+}
+main :is(input:not([type="checkbox"], [type="radio"], [type="file"]), textarea, select) {
+  background-color: var(--card);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  main > * {
+    animation: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  main > :nth-child(2) { animation-delay: 60ms; }
+  main > :nth-child(3) { animation-delay: 120ms; }
+  main > :nth-child(4) { animation-delay: 180ms; }
+  main > :nth-child(n + 5) { animation-delay: 240ms; }
 }

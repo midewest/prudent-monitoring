@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { AuditTimeline } from "@/app/prudent/audit-timeline";
 import { CREDIT, MarketReferenceDetails } from "@/components/market-reference";
 import { PageLoading } from "@/components/page-loading";
+import { PriceTrend } from "@/components/price-trend";
 import { ResetOnHide } from "@/components/reset-on-hide";
 import { Table, Td, Th } from "@/components/table";
 import { listAudit, type AuditEntry } from "@/lib/audit/data";
@@ -42,10 +43,11 @@ async function Prices() {
       <div className="mt-6"><ResetOnHide><UpdateButton /></ResetOnHide></div>
       <LastAttempt entry={history.entries.find((entry) => /\.update/.test(entry.action))} />
 
-      <div className="mt-10 grid gap-x-10 gap-y-12 lg:grid-cols-3">
+      <div className="mt-10 grid gap-5 lg:grid-cols-3">
         {references.map((market, i) => (
-          <section key={REFERENCES[i].commodity}>
+          <section key={REFERENCES[i].commodity} className="card p-6">
             <h2 className="text-lg font-semibold">{REFERENCES[i].commodity}</h2>
+            <PriceTrend values={figures.filter((f) => f.shown && f.series === seriesCode(REFERENCES[i])).slice(0, MONTHS_SHOWN).map((f) => f.price).reverse()} />
             <MarketReferenceDetails market={market} />
           </section>
         ))}

@@ -12,7 +12,7 @@ export function ProcurementStatus({ procurement }: { procurement: Procurement })
     : shortfallPct < 0 ? `${formatPercent(-shortfallPct)} above target`
     : "On target";
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium">
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap ${status === "breach" ? "bg-destructive/12" : "bg-good/12"}`}>
       <svg viewBox="0 0 12 12" aria-hidden className={`size-3 shrink-0 ${status === "breach" ? "text-destructive" : "text-good"}`}>
         {status === "breach"
           ? <path fill="currentColor" d="M6 .8 11.8 11H.2z" />

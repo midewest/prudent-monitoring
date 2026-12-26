@@ -16,9 +16,9 @@ export function RecommendationList({ items, reports, steps }: {
   steps?: (item: Recommendation, textId: string) => ReactNode;
 }) {
   return (
-    <ul className="mt-3 border-t text-sm">
+    <ul className="card mt-3 px-5 text-sm">
       {items.map((item) => (
-        <li key={item.id} className="border-b py-4">
+        <li key={item.id} className="border-b py-4 last:border-b-0">
           <div className="flex items-start justify-between gap-6">
             <p id={`recommendation-${item.id}`} className="max-w-2xl min-w-0 whitespace-pre-line break-words">{item.text}</p>
             <Badge variant={VARIANT[item.status]}>{STATUS_LABEL[item.status]}</Badge>

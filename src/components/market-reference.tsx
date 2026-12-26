@@ -30,8 +30,8 @@ export function MarketReferenceDetails({ market }: { market: MarketReference }) 
   const { figure } = market, flag = review(figure);
   return (
     <>
-      <p className="mt-3 text-2xl tracking-tight">
-        {formatMoney(figure.price, figure.currency)} <span className="text-base text-muted-foreground">per tonne</span>
+      <p className="mt-3 font-display text-4xl font-bold tracking-tight text-link">
+        {formatMoney(figure.price, figure.currency)} <span className="font-sans text-base font-normal text-muted-foreground">per tonne</span>
       </p>
       <p className="mt-1 text-sm">{figure.description}</p>
       {reference.notComparable && (

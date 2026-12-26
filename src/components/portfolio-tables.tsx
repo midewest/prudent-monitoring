@@ -1,3 +1,4 @@
+import { ProcurementGauge } from "@/components/procurement-gauge";
 import { ProcurementStatus } from "@/components/procurement-status";
 import { Table, Td, Th } from "@/components/table";
 import { TextLink } from "@/components/text-link";
@@ -69,7 +70,10 @@ export function TransactionTable({ transactions, viewer }: { transactions: Trans
                 <Td amount>{formatNaira(t.capitalDeployed)}</Td>
                 <Td amount>{formatNaira(t.repaid)}</Td>
                 <Td amount><strong className="font-semibold">{formatNaira(t.outstanding)}</strong></Td>
-                <Td><ProcurementStatus procurement={t.procurement} /></Td>
+                <Td>
+                  <ProcurementStatus procurement={t.procurement} />
+                  <ProcurementGauge expected={t.expectedVolume} verified={t.verifiedVolume} thresholdPct={t.thresholdPct} className="mt-2.5 w-40" />
+                </Td>
               </tr>
             );
           })}
