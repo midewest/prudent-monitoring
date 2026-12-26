@@ -1,0 +1,258 @@
+--- supabase/schema.sql (on live now)
++++ supabase/schema.sql (proposed)
+@@ -9,8 +9,8 @@
+ --                  other way, because layer 1 withholds the columns/tables involved.
+ -- Side effects (alerts, audit) are triggers, so they commit or roll back with the change itself.
+ --
+--- The app uses the authenticated client (user JWT) so RLS is live. The service role is for admin
+--- operations only (seeding users, ingesting prices) and is granted only what those need.
++-- The app uses the authenticated client (user JWT) so RLS is live. The service role is for two things
++-- only: seeding users, and the server saving market prices it fetched itself.
+ 
+ -- ========================= Extensions / schemas =========================
+ create extension if not exists pgcrypto;
+@@ -254,6 +254,50 @@
+   fetched_at timestamptz not null default now()
+ );
+ create index if not exists idx_prices_commodity on public.commodity_prices(commodity, observed_at desc);
++-- Where a real figure came from. observed_at is the first day of the month it covers, in UTC.
++alter table public.commodity_prices
++  add column if not exists series_code    text,           -- the exact Eurostat series
++  add column if not exists description    text,           -- what it measures, in the words used when it was saved
++  add column if not exists source_url     text,           -- the request that returned it
++  add column if not exists published_at   timestamptz,    -- the Eurostat release it came from
++  add column if not exists trade_value    numeric(18,2),  -- as published, in euros
++  add column if not exists trade_quantity numeric(18,3),  -- as published, in units of 100 kg
++  -- Two separate checks. Neither hides the other, and neither discards anything.
++  add column if not exists change_pct     numeric(14,4),  -- against the figure before it, in the same release
++  add column if not exists implausible    boolean not null default false,  -- outside the expected range: held back
++  add column if not exists unusual_move   boolean not null default false,  -- a large change: shown, and flagged
++  add column if not exists review_decision text check (review_decision in ('accepted', 'rejected')),
++  add column if not exists reviewed_at    timestamptz,
++  -- Taken off display. Unlike a rejection, this doesn't say the figure is wrong.
++  add column if not exists withdrawn_at   timestamptz;
++-- Real, not withdrawn, and either nothing held it back or a person accepted it. This is what investors and
++-- investees may see.
++alter table public.commodity_prices add column if not exists is_published boolean
++  generated always as (not is_simulated and withdrawn_at is null and coalesce(review_decision = 'accepted', not implausible)) stored;
++do $$ begin
++  -- A made-up price can never carry a source, and a real one can never lack it.
++  alter table public.commodity_prices add constraint price_has_its_source check (
++    case when is_simulated
++      then num_nonnulls(series_code, description, source_url, published_at, trade_value, trade_quantity, change_pct, review_decision, withdrawn_at) = 0
++           and not implausible and not unusual_move
++      else num_nulls(series_code, description, source_url, published_at, trade_value, trade_quantity) = 0 end);
++exception when duplicate_object then null; end $$;
++do $$ begin
++  -- NaN counts as larger than Infinity, so "less than Infinity" refuses both.
++  alter table public.commodity_prices add constraint price_is_the_published_figure check (is_simulated or (
++    trade_value > 0 and trade_value < 'Infinity' and trade_quantity > 0 and trade_quantity < 'Infinity'
++    and price > 0 and price = round(trade_value / (trade_quantity / 10), 4)  -- 10 units of 100 kg to the tonne
++    and currency = 'EUR' and unit = 'MT'
++    and observed_at at time zone 'UTC' = date_trunc('month', observed_at at time zone 'UTC')
++    and published_at at time zone 'UTC' >= (observed_at at time zone 'UTC') + interval '1 month'));
++exception when duplicate_object then null; end $$;
++do $$ begin
++  alter table public.commodity_prices add constraint price_review_is_complete check (
++    num_nonnulls(review_decision, reviewed_at) in (0, 2) and (review_decision is null or implausible or unusual_move));
++exception when duplicate_object then null; end $$;
++-- One row for each month in each release. A revision is a new row beside the old one.
++create unique index if not exists idx_prices_release on public.commodity_prices(series_code, observed_at, published_at)
++  where not is_simulated;
+ 
+ create table if not exists public.audit_log (
+   id uuid primary key default gen_random_uuid(),
+@@ -845,7 +889,7 @@
+ do $$
+ declare t text;
+ begin
+-  foreach t in array array['repayments','risk_alerts','recommendations','evidence_files'] loop
++  foreach t in array array['repayments','risk_alerts','recommendations','evidence_files','commodity_prices'] loop
+     execute format('drop trigger if exists trg_no_truncate on public.%I', t);
+     execute format('create trigger trg_no_truncate before truncate on public.%I
+                     for each statement execute function private.audit_is_append_only()', t);
+@@ -875,6 +919,137 @@
+   return v_allowed;
+ end $fn$;
+ 
++-- A saved price is never edited or deleted, by anyone. Only a person's decision about showing it can be set.
++create or replace function private.guard_price()
++returns trigger language plpgsql set search_path = ''
++as $fn$
++declare v_decision text[] := array['review_decision', 'reviewed_at', 'withdrawn_at', 'is_published'];
++begin
++  if tg_op = 'UPDATE' then
++    if to_jsonb(new) - v_decision = to_jsonb(old) - v_decision then return new; end if;
++  end if;
++  raise exception 'A saved price is never changed or deleted';
++end $fn$;
++drop trigger if exists trg_guard_price on public.commodity_prices;
++create trigger trg_guard_price before update or delete on public.commodity_prices
++  for each row execute function private.guard_price();
++
++-- The only way a price gets in. The server calls it with the service role, after fetching the figures
++-- from Eurostat itself: no signed-in user can, not even Prudent, so nobody can submit a price.
++-- p_actor is the Prudent user who asked for the update, already checked by the server and again here.
++-- Every attempt is recorded, including one that failed and saved nothing.
++create or replace function public.record_price_update(
++  p_actor uuid, p_source text, p_source_url text, p_published_at timestamptz, p_observations jsonb,
++  p_problems jsonb default '[]', p_failure text default null)
++returns jsonb language plpgsql security definer set search_path = ''
++as $fn$
++declare
++  o record; v_last public.commodity_prices; v_price numeric; v_month text; v_off boolean;
++  v_saved jsonb := '[]'; v_unchanged int := 0; v_problems jsonb := coalesce(p_problems, '[]'); v_result jsonb;
++begin
++  if not exists (select from public.profiles where id = p_actor and role = 'prudent') then
++    raise exception 'Only Prudent can update prices' using errcode = '42501';
++  end if;
++  if p_failure is null then
++    lock table public.commodity_prices in share row exclusive mode;  -- one update at a time
++    for o in
++      select * from jsonb_to_recordset(p_observations) as x(commodity text, series_code text, description text, month date,
++        trade_value numeric(18,2), trade_quantity numeric(18,3), change_pct numeric(14,4), implausible boolean, unusual_move boolean)
++      order by series_code, month
++    loop
++      v_month := to_char(o.month, 'YYYY-MM');
++      select * into v_last from public.commodity_prices p
++        where p.series_code = o.series_code and p.observed_at = o.month::timestamp at time zone 'UTC'
++        order by p.published_at desc limit 1;
++      if v_last.trade_value = o.trade_value and v_last.trade_quantity = o.trade_quantity then
++        v_unchanged := v_unchanged + 1;
++      elsif v_last.published_at >= p_published_at then
++        -- Different figures, but not from a newer release. Which is right can't be known, so say so.
++        v_problems := v_problems || jsonb_build_object('commodity', o.commodity, 'month', v_month,
++          'problem', 'differs from the saved figure without a newer release');
++      else
++        -- If a person took this same figure off display, it stays off when Eurostat publishes it again.
++        select p.withdrawn_at is not null or p.review_decision = 'rejected' into v_off from public.commodity_prices p
++          where p.series_code = o.series_code and p.observed_at = o.month::timestamp at time zone 'UTC'
++            and p.trade_value = o.trade_value and p.trade_quantity = o.trade_quantity
++          order by p.published_at desc limit 1;
++        insert into public.commodity_prices (commodity, price, currency, unit, source, is_simulated, observed_at,
++          series_code, description, source_url, published_at, trade_value, trade_quantity, change_pct, implausible, unusual_move, withdrawn_at)
++        values (o.commodity, round(o.trade_value / (nullif(o.trade_quantity, 0) / 10), 4), 'EUR', 'MT', p_source, false,
++          o.month::timestamp at time zone 'UTC', o.series_code, o.description, p_source_url, p_published_at,
++          o.trade_value, o.trade_quantity, o.change_pct, o.implausible, o.unusual_move, case when v_off then now() end)
++        returning price into v_price;
++        v_saved := v_saved || jsonb_strip_nulls(jsonb_build_object('commodity', o.commodity, 'series', o.series_code, 'month', v_month,
++          'price', v_price, 'previous', v_last.price, 'change_pct', case when o.unusual_move then o.change_pct end,
++          'held', nullif(o.implausible, false), 'unusual', nullif(o.unusual_move, false), 'withdrawn', nullif(v_off, false)));
++      end if;
++    end loop;
++  end if;
++  v_result := jsonb_strip_nulls(jsonb_build_object('source', p_source, 'published_at', p_published_at, 'failure', p_failure,
++    'saved', v_saved, 'unchanged', v_unchanged, 'problems', v_problems));
++  -- The signed-in Prudent user did this. The role that ran it for them is kept apart, as executed_as.
++  insert into public.audit_log (actor_id, actor_role, action, entity_type, metadata)
++  values (p_actor, 'authenticated', 'commodity_prices.' || case when p_failure is null then 'updated' else 'update_failed' end,
++          'commodity_prices', v_result || jsonb_build_object('executed_as', coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', session_user)));
++  return v_result;
++end $fn$;
++
++-- A person's decision on a flagged price: whether investors and investees may see it. It can be changed
++-- later, from the decision that was on screen. The reason is kept in the audit log, for Prudent only.
++create or replace function public.review_price(p_actor uuid, p_price uuid, p_from text, p_decision text, p_reason text)
++returns void language plpgsql security definer set search_path = ''
++as $fn$
++declare v public.commodity_prices;
++begin
++  if not exists (select from public.profiles where id = p_actor and role = 'prudent') then
++    raise exception 'Only Prudent can review prices' using errcode = '42501';
++  end if;
++  if coalesce(p_decision, '') not in ('accepted', 'rejected') or coalesce(p_reason, '') !~ '\S' or length(p_reason) > 500 then
++    raise exception 'A decision and a reason of up to 500 characters are needed';
++  end if;
++  select * into v from public.commodity_prices where id = p_price for update;
++  if not found or not (v.implausible or v.unusual_move) then
++    raise exception 'Only a flagged price can be reviewed';
++  end if;
++  if v.review_decision is distinct from p_from or v.review_decision = p_decision then
++    raise exception 'This was reviewed after you opened it' using errcode = 'PT409';
++  end if;
++  update public.commodity_prices set review_decision = p_decision, reviewed_at = now() where id = p_price;
++  insert into public.audit_log (actor_id, actor_role, action, entity_type, entity_id, metadata)
++  values (p_actor, 'authenticated', 'commodity_prices.' || p_decision, 'commodity_prices', p_price,
++          jsonb_strip_nulls(jsonb_build_object('commodity', v.commodity, 'series', v.series_code, 'month', to_char(v.observed_at at time zone 'UTC', 'YYYY-MM'),
++            'price', v.price, 'previous_decision', v.review_decision, 'reason', p_reason,
++            'executed_as', coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', session_user))));
++end $fn$;
++
++-- Takes a price off display, or puts it back. A flagged price is accepted or rejected instead. Putting one
++-- back undoes only the withdrawal: a figure that is held or rejected stays hidden.
++create or replace function public.set_price_withdrawn(p_actor uuid, p_price uuid, p_withdraw boolean, p_reason text)
++returns void language plpgsql security definer set search_path = ''
++as $fn$
++declare v public.commodity_prices;
++begin
++  if not exists (select from public.profiles where id = p_actor and role = 'prudent') then
++    raise exception 'Only Prudent can withdraw prices' using errcode = '42501';
++  end if;
++  if p_withdraw is null or coalesce(p_reason, '') !~ '\S' or length(p_reason) > 500 then
++    raise exception 'A decision and a reason of up to 500 characters are needed';
++  end if;
++  select * into v from public.commodity_prices where id = p_price for update;
++  if not found or v.is_simulated or (p_withdraw and (v.implausible or v.unusual_move)) then
++    raise exception 'Only a real price that is not flagged can be withdrawn';
++  end if;
++  if (v.withdrawn_at is not null) = p_withdraw then
++    raise exception 'This was changed after you opened it' using errcode = 'PT409';
++  end if;
++  update public.commodity_prices set withdrawn_at = case when p_withdraw then now() end where id = p_price;
++  insert into public.audit_log (actor_id, actor_role, action, entity_type, entity_id, metadata)
++  values (p_actor, 'authenticated', 'commodity_prices.' || case when p_withdraw then 'withdrawn' else 'reinstated' end, 'commodity_prices', p_price,
++          jsonb_build_object('commodity', v.commodity, 'series', v.series_code, 'month', to_char(v.observed_at at time zone 'UTC', 'YYYY-MM'),
++            'price', v.price, 'published_at', v.published_at, 'reason', p_reason,
++            'executed_as', coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', session_user)));
++end $fn$;
++
+ -- The audit log with names in place of ids, for people to read. It adds nothing and hides nothing.
+ -- security_invoker: it runs as the caller, so the log's own policy still decides who sees it (Prudent only).
+ -- Everything about a record comes from the log itself, so a draft that was deleted can still be named.
+@@ -934,7 +1109,8 @@
+ --   repayments (any write)                           -> record_repayment() / reverse_repayment()
+ --   risk_alerts (any write)                          -> recalculate_risk trigger
+ --   recommendations.text, or deleting one            -> withdraw it and add another
+---   audit_log (any write)                            -> write_audit trigger / record_evidence_access()
++--   commodity_prices (any write)                     -> record_price_update() / review_price() / set_price_withdrawn(), by the server only
++--   audit_log (any write)                            -> write_audit trigger, record_evidence_access() and the price functions
+ grant insert (id, name, type), update (name) on public.organizations to authenticated;
+ grant insert (id, investee_org_id, investor_org_id, commodity, capital_deployed, expected_volume,
+               unit, deviation_threshold_pct, currency),
+@@ -948,10 +1124,16 @@
+ grant insert (id, report_id, storage_path, file_name, file_type), delete
+   on public.evidence_files to authenticated;
+ grant insert (id, transaction_id, report_id, text), update (status) on public.recommendations to authenticated;
+-grant insert on public.commodity_prices to authenticated;
+ 
+--- Service role: seeding users/orgs and ingesting prices. It bypasses RLS, so it gets nothing else.
+-grant insert, update on public.organizations, public.profiles, public.commodity_prices to service_role;
++-- Service role: seeding users and orgs. It bypasses RLS, so it gets no other table to write to. Prices
++-- go through the three functions below, so even this key can't add or change one without an audit entry.
++grant insert, update on public.organizations, public.profiles to service_role;
++revoke all on function public.record_price_update(uuid, text, text, timestamptz, jsonb, jsonb, text), public.review_price(uuid, uuid, text, text, text),
++  public.set_price_withdrawn(uuid, uuid, boolean, text)
++from public, anon, authenticated;
++grant execute on function public.record_price_update(uuid, text, text, timestamptz, jsonb, jsonb, text), public.review_price(uuid, uuid, text, text, text),
++  public.set_price_withdrawn(uuid, uuid, boolean, text)
++to service_role;
+ 
+ revoke all on function
+   public.auth_role(), public.auth_org(), public.can_see_tx(uuid), public.can_see_org(uuid),
+@@ -1063,13 +1245,12 @@
+ create policy recs_write on public.recommendations for all to authenticated
+   using (public.auth_role() = 'prudent') with check (public.auth_role() = 'prudent');
+ 
+--- commodity_prices: any authenticated user may read; prudent records observations
++-- commodity_prices: investors and investees read real, published figures. Prudent also reads the held,
++-- rejected, withdrawn and simulated ones. Nobody signed in can write: there is no policy for it and no grant.
+ drop policy if exists prices_read on public.commodity_prices;
+ create policy prices_read on public.commodity_prices for select to authenticated
+-  using (true);
++  using (public.auth_role() = 'prudent' or (is_published and public.auth_role() is not null));
+ drop policy if exists prices_write on public.commodity_prices;
+-create policy prices_write on public.commodity_prices for insert to authenticated
+-  with check (public.auth_role() = 'prudent');
+ 
+ -- audit_log: prudent read; nobody writes directly
+ drop policy if exists audit_read on public.audit_log;
