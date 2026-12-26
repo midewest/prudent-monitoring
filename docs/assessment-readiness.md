@@ -1,14 +1,15 @@
 # Assessment readiness
 
-24 December 2026, after the commodity-price integration. Target submission: 26 December.
+26 December 2026. Target submission: today.
 
-**Not ready to submit yet.** Everything asked for is built. The live database has the stage 4 rules, but
-not the ones for prices. Before submission:
+**Not ready to submit yet.** Everything asked for is built, the repository, technical document and video
+are ready, and the app builds on Vercel at <https://prudent-monitoring-indol.vercel.app>. Two things are
+left before the live app works as described:
 
-1. **Put the commodity price on live.** It is built and tested offline only. It needs the database change
-   in [commodity-prices.md](commodity-prices.md#the-database-change), then a first real update.
-2. **Produce the deliverables**: commits and a GitHub repository, the Vercel deployment, the technical
-   document and the 5-minute video.
+1. **Give Vercel its three environment variables** (see [Deployment configuration](#deployment-configuration)),
+   then redeploy. Until then every page answers with a server error.
+2. **Put the commodity price on live**: the database change in
+   [commodity-prices.md](commodity-prices.md#the-database-change), then a first real update.
 
 ## Implemented requirements
 
@@ -26,7 +27,7 @@ not the ones for prices. Before submission:
 | Audit log, readable trail and transaction history | Done |
 | Seed data with the brief's figures | Done |
 | **One real commodity-price source** | **Built and tested offline, with real Eurostat figures. Not on live** |
-| **Deployed to Vercel** | **Not done** |
+| **Deployed to Vercel** | **Built in `dub1`. Waiting for its environment variables** |
 | Milestones | Table only. Optional in the brief |
 
 ## Tested and untested
@@ -94,10 +95,8 @@ No known defect in what is built. Known gaps:
 
 ## Documentation and demonstration
 
-Ready: the README (setup, design, limits) and the documents in this folder.
-
-Not started: the technical document (stack, integrations, AI tools used, actual hours, trade-offs,
-limits, path to production) and the video.
+Ready: the README (setup, design, limits), the [technical document](technical-document.md), the
+[demo script](demo-script.md) and the video, which is handed over separately.
 
 The workflow was demonstrated offline in this order, which also fits the video:
 

@@ -1,6 +1,6 @@
 # Prudent Monitoring: technical document
 
-26 December 2026.
+26 December 2026. Live app: <https://prudent-monitoring-indol.vercel.app>
 
 ## What it is
 
