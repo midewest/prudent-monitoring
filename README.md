@@ -6,15 +6,28 @@ picture.
 
 Next.js (App Router), TypeScript, Supabase (Postgres, Auth, Storage), Tailwind, shadcn/ui.
 
+For assessment: [technical document](docs/technical-document.md), [demo script](docs/demo-script.md) and
+[readiness](docs/assessment-readiness.md).
+
 ## Local setup
 
 1. `npm install`
 2. Create a Supabase project. In its SQL editor run, in order: `supabase/schema.sql`,
    `supabase/storage-policies.sql`, `supabase/seed.sql`. Each is safe to re-run.
-3. Copy `.env.local.example` to `.env.local` and fill it in. Seeding users also needs
-   `SEED_PASSWORD` (12+ characters), which becomes the password for every demo login.
+3. Create `.env.local` with these, using the values from your project's API settings:
+
+   | Name | Value |
+   |---|---|
+   | `NEXT_PUBLIC_SUPABASE_URL` | The project URL |
+   | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | The publishable (anon) key |
+   | `SUPABASE_SERVICE_ROLE_KEY` | The secret (service role) key |
+   | `SEED_PASSWORD` | 12 or more characters you choose. It becomes the password for every demo login |
+
 4. `npm run seed:users`
 5. `npm run dev`
+
+The demo logins are `prudent@demo.test`, `investora@demo.test`, `investorb@demo.test` and
+`alpha@demo.test` (the investee). Developed with Node 24.
 
 `.env.local` is never committed. The service-role key bypasses row-level security: keep it on the
 server and never give it a `NEXT_PUBLIC_` name. The seed script and price updates use it.
