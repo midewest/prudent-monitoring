@@ -199,6 +199,21 @@ describe("the service-role key", () => {
     expect(await everythingSaid(state)).not.toContain("never-shown");
     expect(await stored()).toEqual([]);
   });
+  const jwt = (claims: object) => `never-shown.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.never-shown`;
+  it.each([
+    ["the publishable key", "sb_publishable_never-shown", "publishable"],
+    ["the older anon key", jwt({ role: "anon", ref: "127.0.0.1" }), "JWT, anon, this project"],
+    ["another project's key", jwt({ role: "service_role", ref: "never-shown" }), "JWT, service_role, another project"],
+    ["a secret key that was replaced", "sb_secret_never-shown", "secret"],
+    ["something else", "wrong-key-never-shown", "not recognised"],
+  ])("if it is %s, the person is told that trying again won't help, and the log says what kind it is", async (_, key, kind) => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", key);
+    const state = await update();
+    expect(state).toEqual({ tone: "problem", message: "The database refused this server's access, so nothing was changed. Trying again won't help: the service-role key saved on the server needs correcting." });
+    expect(logged).toEqual([`Price change refused: status 403, code 42501, key: ${kind}`]);
+    expect(await everythingSaid(state)).not.toContain("never-shown");
+    expect(await attempts()).toEqual([]);
+  });
   it("is used for the price functions and nothing else", async () => {
     supabase.state.calls.length = 0;
     await update();

@@ -35,7 +35,7 @@ Left before submitting, because each needs a person to sign in or type a passwor
 
 | What | How | Result |
 |---|---|---|
-| Calculations, access rules, every action and page query | Offline, against the project's real SQL | 582 of 582 pass |
+| Calculations, access rules, every action and page query | Offline, against the project's real SQL | 587 of 587 pass |
 | Simultaneous repayments, reversals, sign-offs, alerts and price updates | A throwaway PostgreSQL in Docker | 29 of 29 pass |
 | Sign-in, isolation, refusals and pages over HTTP, against the live project | A local build. Reads, and requests that must be refused | 35 of 35 pass, before prices were added |
 | The same, with four price checks added | A local build and the offline database | 39 of 39 pass |
@@ -89,7 +89,7 @@ No known defect in what is built. Known gaps:
 | Region | `dub1` (Dublin), beside the database. Vercel's default is Washington, D.C. |
 | Node | 24.x, the version tested here |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Needed. Both are safe in the browser |
-| `SUPABASE_SERVICE_ROLE_KEY` | Needed to update prices, and for nothing else. Add it as a Sensitive variable, for Production only, and never with a `NEXT_PUBLIC_` name |
+| `SUPABASE_SERVICE_ROLE_KEY` | Needed to update prices, and for nothing else. Add it as a Sensitive variable, for Production only, and never with a `NEXT_PUBLIC_` name. It starts with `sb_secret_`, or is the older key labelled `service_role`. Redeploy after changing it. If it is wrong, the update says so and the server log names the kind of key it holds |
 | `SEED_PASSWORD` | **Don't add it to Vercel.** Only the seed script and the tests use it |
 | Upload size | 4 MB per file. Vercel refuses requests over 4.5 MB |
 | Supabase | Set the site URL to the Vercel address. Turn off public sign-up if it is on |

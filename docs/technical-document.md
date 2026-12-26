@@ -101,7 +101,7 @@ or length of the work.
 
 | What | How | Result |
 |---|---|---|
-| Calculations, access rules, actions and page queries | Offline, against the project's real SQL | 582 of 582 |
+| Calculations, access rules, actions and page queries | Offline, against the project's real SQL | 587 of 587 |
 | Simultaneous repayments, reversals, sign-offs, alerts and price updates | PostgreSQL in Docker | 29 of 29 |
 | Types, lint, production build | `tsc`, ESLint, `next build` | Pass |
 | Whether the tests notice a broken rule | Safeguards broken on purpose, 101 in all | All noticed, one only with its twin guard also removed |

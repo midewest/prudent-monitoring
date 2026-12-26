@@ -15,6 +15,7 @@ const STALE_SCREEN = "PT409";
 const logFailure = (what: string, error: unknown) => console.error(`${what}:`, error instanceof Error ? error.name : "unknown error");
 const problem = (message: string): UpdateState => ({ tone: "problem", message });
 const NOT_RECORDED = "We couldn't save this update, so nothing was changed. Please try again.";
+const DENIED = "The database refused this server's access, so nothing was changed. Trying again won't help: the service-role key saved on the server needs correcting.";
 
 /**
  * Fetches the figures from Eurostat and saves what is new. It takes nothing from the browser: whoever
@@ -26,6 +27,7 @@ export async function updatePrices(): Promise<UpdateState> {
   const answer = await fetchReferences();
   try {
     const { result, error } = await recordPriceUpdate(viewer.id, SOURCE, REQUEST_URL, answer);
+    if (error?.denied) return problem(DENIED);
     if (error || !result) {
       // The database refused the figures. Record the attempt all the same.
       if (answer.ok) await recordPriceUpdate(viewer.id, SOURCE, REQUEST_URL, { ok: false, failure: "invalid", reason: "The database refused the figures." });
@@ -70,7 +72,7 @@ export async function withdrawPrice(_previous: ReviewState, form: FormData): Pro
 }
 
 /** Saves a person's decision with their reason, or says why it wasn't saved. */
-async function decide(form: FormData, save: false | ((reason: string) => Promise<{ error: { code: string } | null }>)): Promise<ReviewState> {
+async function decide(form: FormData, save: false | ((reason: string) => ReturnType<typeof recordPriceReview>)): Promise<ReviewState> {
   const typed = form.get("reason");
   const reason = typeof typed === "string" ? typed.replaceAll("\r\n", "\n").trim().slice(0, 1000) : "";
   if (!save) return { reason, message: "We couldn't do that. Reload the page and try again." };
@@ -81,6 +83,7 @@ async function decide(form: FormData, save: false | ((reason: string) => Promise
       refresh();
       return { reason, message: "Nothing was changed, because someone decided on this after you opened it. This is how it stands now." };
     }
+    if (error?.denied) return { reason, message: DENIED };
     if (error) return { reason, message: "We couldn't confirm that change. Reload the page to see how this stands." };
   } catch (error) {
     logFailure("Price decision not recorded", error);

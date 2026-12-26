@@ -20,7 +20,7 @@ For assessment: [technical document](docs/technical-document.md), [demo script](
    |---|---|
    | `NEXT_PUBLIC_SUPABASE_URL` | The project URL |
    | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | The publishable (anon) key |
-   | `SUPABASE_SERVICE_ROLE_KEY` | The secret (service role) key |
+   | `SUPABASE_SERVICE_ROLE_KEY` | The secret (service role) key. It starts with `sb_secret_`, or is the older key labelled `service_role` |
    | `SEED_PASSWORD` | 12 or more characters you choose. It becomes the password for every demo login |
 
 4. `npm run seed:users`
