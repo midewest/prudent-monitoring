@@ -77,7 +77,7 @@ The owner made the decisions and typed every password and secret key.
 
 ## Actual hours
 
-About **20 to 21 hours of active AI-assisted working time** from 24 to 26 December, counted from session
+About **22 hours of active AI-assisted working time** from 24 to 26 December, counted from session
 logs, ignoring gaps over 10 minutes. It is an estimate: time in the Supabase and Vercel dashboards and with
 the second assistant isn't counted. It includes work on a tool for applying database changes that was
 later set aside and isn't part of this repository.
