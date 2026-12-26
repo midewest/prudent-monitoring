@@ -18,7 +18,7 @@ Investors and investees get read-only views of the verified picture and nothing 
 | Layer | Choice |
 |---|---|
 | App | Next.js 16 (App Router, Server Components, Server Actions), React 19, TypeScript |
-| Interface | Tailwind CSS 4, shadcn/ui parts, self-hosted fonts through `next/font` |
+| Interface | Tailwind CSS 4, shadcn/ui parts, Reddit Sans through `next/font` |
 | Validation | Zod, on every form and on every outside answer |
 | Data | Supabase: PostgreSQL with row-level security, Auth, private Storage |
 | Tests | Vitest, with PGlite (PostgreSQL in process) and a throwaway PostgreSQL in Docker |
@@ -41,6 +41,18 @@ Investors and investees get read-only views of the verified picture and nothing 
 Tables: `organizations`, `profiles`, `transactions`, `milestones`, `monitoring_reports`, `evidence_files`,
 `repayments`, `risk_alerts`, `recommendations`, `commodity_prices`, `audit_log`.
 
+## Interface
+
+One accent on near-black, white and grey. Green, amber and red mean status and nothing else, and always come
+with an icon or words.
+
+- **The answer first.** Each overview and transaction leads with outstanding exposure, then where it sits, what
+  needs attention, and the records behind it.
+- **Procurement as one scale:** verified volume, alert line and expected volume, so a shortfall explains itself.
+- **The same frame everywhere:** navigation in a side rail, every section a titled panel, one task to a form.
+- **Phones:** the rail becomes a bar and table rows become labelled blocks. There is a dark theme, and text
+  contrast was measured in both.
+
 ## Integrations
 
 | Service | Used for |
@@ -58,13 +70,14 @@ in [commodity-prices.md](commodity-prices.md).
 
 - **Claude Code** (Anthropic) wrote the code, SQL, tests, interface and documents under the owner's
   direction, and checked them in a browser and in Docker.
+- **Google Gemini** speaks the narration of the demo video, from a script written with Claude.
 - **A second AI assistant** was used to review plans and results.
 
 The owner made the decisions and typed every password and secret key.
 
 ## Actual hours
 
-About **18 to 20 hours of active AI-assisted working time** from 24 to 26 December, counted from session
+About **20 to 21 hours of active AI-assisted working time** from 24 to 26 December, counted from session
 logs, ignoring gaps over 10 minutes. It is an estimate: time in the Supabase and Vercel dashboards and with
 the second assistant isn't counted. It includes work on a tool for applying database changes that was
 later set aside and isn't part of this repository.

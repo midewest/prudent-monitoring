@@ -1,6 +1,7 @@
 # Commodity prices
 
-24 December 2026. **Built and tested offline. Not applied to the live database and not deployed.**
+26 December 2026. **Built, tested offline, applied to the live database and deployed.** The first update from
+Eurostat on live hasn't been run yet.
 
 This describes what was built. The investigation behind it is in
 [commodity-price-plan.md](commodity-price-plan.md). Where the two differ, this one is right.

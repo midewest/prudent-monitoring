@@ -2,14 +2,15 @@
 
 26 December 2026. Target submission: today.
 
-**Not ready to submit yet.** Everything asked for is built, the repository, technical document and video
-are ready, and the app builds on Vercel at <https://prudent-monitoring-indol.vercel.app>. Two things are
-left before the live app works as described:
+**Built and deployed** at <https://prudent-monitoring-indol.vercel.app>, with its environment variables set and
+the commodity price change applied to the live database. The repository, technical document and video are
+ready.
 
-1. **Give Vercel its three environment variables** (see [Deployment configuration](#deployment-configuration)),
-   then redeploy. Until then every page answers with a server error.
-2. **Put the commodity price on live**: the database change in
-   [commodity-prices.md](commodity-prices.md#the-database-change), then a first real update.
+Left before submitting, because each needs a person to sign in or type a password:
+
+1. **Sign in on live** as each of the four test accounts.
+2. **Press "Update from Eurostat" once** on live, as Prudent. It saves the first real prices.
+3. **Run the end-to-end tests against live** (see [Deployment configuration](#deployment-configuration)).
 
 ## Implemented requirements
 
@@ -26,8 +27,8 @@ left before the live app works as described:
 | Investor and investee dashboards, read-only | Done |
 | Audit log, readable trail and transaction history | Done |
 | Seed data with the brief's figures | Done |
-| **One real commodity-price source** | **Built and tested offline, with real Eurostat figures. Not on live** |
-| **Deployed to Vercel** | **Built in `dub1`. Waiting for its environment variables** |
+| One real commodity-price source | Done. On live, waiting for its first update |
+| Deployed to Vercel | Done, in `dub1` |
 | Milestones | Table only. Optional in the brief |
 
 ## Tested and untested
@@ -50,10 +51,11 @@ left before the live app works as described:
   uploading or opening a real evidence file. This keeps permanent test records out of live. The offline
   stand-in for Supabase Storage is ours, so the first real upload and download will be the first time
   that path meets the real service.
-- **Prices on live:** the database change, the real service-role key saving prices, and reaching Eurostat
-  from Vercel.
-- **A deployed copy**, load and screen readers. Pages were looked at in one browser, at desktop and
-  phone width.
+- **Prices on live:** the real service-role key saving prices, and reaching Eurostat from Vercel.
+- **Signing in on the deployed copy.** Its sign-in page loads, and every other area sends a signed-out visitor
+  there.
+- **Load and screen readers.** Pages were looked at in one browser, at desktop and phone width, in the light
+  theme, and the main ones in the dark theme.
 
 ## Security limitations
 
