@@ -1,6 +1,6 @@
 # Demo video script
 
-For the 3 minute 51 second demo video. It was recorded on an offline copy of the database with the project's
+For the 3 minute 50 second demo video. It was recorded on an offline copy of the database with the project's
 real rules, so no test records reach the live system. Signing in and typing are sped up where nobody is
 speaking. The narration is a synthetic voice: Google's Gemini speech model, voice "Kore".
 
@@ -28,7 +28,7 @@ Now, here's the important bit. This is Investor A, who funded Alpha, and there's
 
 Back to Prudent. First we verify the report, which signs off exactly what's on the screen. Then we publish it. Before it goes out, we're told what's about to change. And once it's published, it can't be edited. Not even by us.
 
-## 1:48  4. The alert is raised automatically
+## 1:47  4. The alert is raised automatically
 
 And look what just happened. Nobody created this alert. The moment we published, the verified volume became eighty tonnes, and the system flagged a twenty percent shortfall, against a limit of ten. It even shows its working. But notice, the money hasn't moved. This is about missing goods, not a financial loss.
 
@@ -36,7 +36,7 @@ And look what just happened. Nobody created this alert. The moment we published,
 
 The money only moves when there's a repayment. So let's say Alpha pays back five million. We see the balance before and after, we confirm, and outstanding drops from eighty million to seventy five. If we got that wrong, we can't quietly delete it. We reverse it, give a reason, and both entries stay.
 
-## 2:26  Commodity prices from Eurostat
+## 2:25  Commodity prices from Eurostat
 
 This page brings in real commodity prices from Eurostat, the EU's statistics office. Sesame, soybeans and lithium carbonate, month by month. They're import averages, not Nigerian market prices, so we use them for context only. They never touch exposure or alerts. And anything simulated is clearly labelled.
 
@@ -44,18 +44,18 @@ This page brings in real commodity prices from Eurostat, the EU's statistics off
 
 Every change is also written down here. Who did it, when, and what changed. Nobody can edit this list, and nobody can delete from it.
 
-## 2:58  6. Investor A: Alpha and Horizon
+## 2:57  6. Investor A: Alpha and Horizon
 
 Let's go back to Investor A. Now the report is there, with its evidence, the alert, and the new balance. They can see Alpha and Horizon, their two investments, and they can't change a thing.
 
-## 3:15  Investor B: Meridian only
+## 3:14  Investor B: Meridian only
 
 Investor B only has Meridian. If they try Alpha's address directly, they get page not found, as if it never existed.
 
-## 3:27  Alpha's own view
+## 3:26  Alpha's own view
 
 And this is Alpha's own view. They see their position and the same report, but we don't tell them who the investor is.
 
-## 3:37  Prudent Monitoring
+## 3:35  Prudent Monitoring
 
 So that's Prudent Monitoring. It's built with Next.js, TypeScript and Supabase. The rules that matter live in the database, and there are more than five hundred and eighty automated tests behind it. Thanks for watching.

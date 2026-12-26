@@ -54,8 +54,8 @@ Left before submitting, because each needs a person to sign in or type a passwor
 - **Prices on live:** the real service-role key saving prices, and reaching Eurostat from Vercel.
 - **Signing in on the deployed copy.** Its sign-in page loads, and every other area sends a signed-out visitor
   there.
-- **Load and screen readers.** Pages were looked at in one browser, at desktop and phone width, in the light
-  theme, and the main ones in the dark theme.
+- **Load and screen readers.** Pages were looked at in one browser, in the light theme, and the main ones in the
+  dark theme. The main pages were measured at nine widths from 360 to 1920 pixels, and nothing was cut off.
 
 ## Security limitations
 
@@ -100,7 +100,10 @@ No known defect in what is built. Known gaps:
 Ready: the README (setup, design, limits), the [technical document](technical-document.md), the
 [demo script](demo-script.md) and the video, which is handed over separately.
 
-The workflow was demonstrated offline in this order, which also fits the video:
+The video follows a shorter path, set out in the demo script: an 80 MT report is drafted, verified and published,
+the alert is raised, ₦5m is repaid, and each party signs in to see the result.
+
+The full workflow was demonstrated offline in this order:
 
 1. Prudent drafts a 65 MT report on Alpha and attaches a weighbridge ticket. Investor A and Alpha can't
    see the report or open the file, before or after it is verified.
