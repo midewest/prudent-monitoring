@@ -3,8 +3,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ReportForm } from "@/app/prudent/reports/report-form";
+import { FormPage } from "@/components/form-page";
 import { PageLoading } from "@/components/page-loading";
-import { TextLink } from "@/components/text-link";
 import { requireRole } from "@/lib/auth/access";
 import { getTransaction } from "@/lib/transactions/data";
 
@@ -25,13 +25,11 @@ async function NewReport({ params }: Pick<Props, "params">) {
   const transaction = await getTransaction((await params).id);
   if (!transaction) notFound();
   return (
-    <div className="max-w-xl">
-      <TextLink href={`/prudent/transactions/${transaction.id}`} className="text-sm">{transaction.investee.name}</TextLink>
-      <h1 className="mt-3 text-2xl font-semibold">New monitoring report</h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        It starts as a draft that only Prudent can see. You can add evidence after saving it.
-      </p>
+    <FormPage
+      back={{ href: `/prudent/transactions/${transaction.id}`, label: transaction.investee.name }} title="New monitoring report"
+      note="It starts as a draft that only Prudent can see. You can add evidence after saving it."
+    >
       <ReportForm id={randomUUID()} unit={transaction.unit} transaction={transaction.id} />
-    </div>
+    </FormPage>
   );
 }

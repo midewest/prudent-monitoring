@@ -50,7 +50,7 @@ export function RepaymentForm({ transaction, investee, id, outstanding }: { tran
 
   return (
     <>
-      <form className="mt-8 flex flex-col gap-6" onSubmit={(event) => { event.preventDefault(); review(); }}>
+      <form className="flex flex-col gap-6" onSubmit={(event) => { event.preventDefault(); review(); }}>
         <FormField id={input} label="Amount received (₦)" error={error}
           hint={state?.closed ? undefined : `Up to ${formatNaira(balance)}, the outstanding principal.`}>
           <Input
@@ -59,7 +59,7 @@ export function RepaymentForm({ transaction, investee, id, outstanding }: { tran
           />
         </FormField>
         <p role="alert" className="text-sm text-destructive empty:hidden">{state?.message}</p>
-        <div className="flex items-center gap-5">
+        <div className="flex items-center gap-5 border-t pt-6">
           {!state?.closed && <Button type="submit" disabled={pending}>{pending ? "Recording…" : "Review repayment"}</Button>}
           <TextLink href={`/prudent/transactions/${transaction}`} className="text-sm">{state?.closed ? "Open the transaction" : "Cancel"}</TextLink>
         </div>
@@ -72,7 +72,7 @@ export function RepaymentForm({ transaction, investee, id, outstanding }: { tran
             <AlertDialogDescription asChild>
               <div className="w-full">
                 <p>A recorded repayment can&apos;t be changed or deleted. A mistake is corrected by reversing it, and both entries stay on the record.</p>
-                <dl className="mt-3 border-t text-foreground tabular-nums">
+                <dl className="mt-4 rounded-xl bg-muted px-4 text-foreground tabular-nums">
                   <Fact label={`Repaid by ${investee}`}><strong className="font-semibold">{formatNaira(Number(confirming))}</strong></Fact>
                   <Fact label="Outstanding now">{formatNaira(balance)}</Fact>
                   <Fact label="Outstanding afterwards">

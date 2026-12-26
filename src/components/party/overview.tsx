@@ -1,6 +1,7 @@
-import { Figures } from "@/components/figures";
+import { PageHeader } from "@/components/page-header";
+import { Panel, Quiet } from "@/components/panel";
 import { OpenAlerts, TransactionTable } from "@/components/portfolio-tables";
-import { Table, Td, Th } from "@/components/table";
+import { nameFor, OutstandingByTransaction, Position } from "@/components/position";
 import { TextLink } from "@/components/text-link";
 import { listAlerts } from "@/lib/alerts/data";
 import { portfolioTotals } from "@/lib/calculations";
@@ -15,42 +16,45 @@ export type Party = "investor" | "investee";
 export async function PartyOverview({ role }: { role: Party }) {
   const [transactions, alerts, reports] = await Promise.all([listTransactions(), listAlerts("open"), latestReports(5)]);
   const investee = role === "investee";
+  const empty = transactions.length === 0;
+  const area = `/${role}` as const;
   return (
     <>
-      <h1 className="text-2xl font-semibold">{investee ? "Your transactions" : "Your portfolio"}</h1>
-      <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+      <PageHeader title={investee ? "Your transactions" : "Your portfolio"}>
         Volumes and risk alerts come only from reports that Prudent has verified and published.
-      </p>
-      <div className="mt-6"><Figures {...portfolioTotals(transactions)} received={investee} /></div>
-      {transactions.length === 0
-        ? <p className="mt-8 text-sm text-muted-foreground">There are no transactions for your organisation yet.</p>
+      </PageHeader>
+      <div className="mt-7">
+        <Position {...portfolioTotals(transactions)} received={investee}>{!empty && <OutstandingByTransaction transactions={transactions} area={area} />}</Position>
+      </div>
+      {empty
+        ? <Quiet className="mt-8">There are no transactions for your organisation yet.</Quiet>
         : (
           <>
-            <OpenAlerts alerts={alerts} transactions={transactions} area={`/${role}`} />
-            <TransactionTable transactions={transactions} viewer={role} />
-            <section className="mt-10">
-              <h2 className="text-lg font-semibold">Latest monitoring reports</h2>
-              {reports.length === 0
-                ? <p className="mt-3 text-sm text-muted-foreground">No reports have been published yet.</p>
-                : (
-                  <Table label="Latest monitoring reports">
-                    <thead><tr><Th>Report</Th><Th>Transaction</Th><Th amount>Verified volume</Th><Th>Published</Th></tr></thead>
-                    <tbody>
+            <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
+              <OpenAlerts alerts={alerts} transactions={transactions} area={area} />
+              <Panel title="Latest monitoring reports">
+                {reports.length === 0
+                  ? <Quiet>No reports have been published yet.</Quiet>
+                  : (
+                    <ul className="-my-3.5 text-sm">
                       {reports.map((report) => {
                         const transaction = transactions.find((t) => t.id === report.transactionId);
                         return (
-                          <tr key={report.id}>
-                            <Td><TextLink href={`/${role}/reports/${report.id}`} className="block max-w-80 truncate font-medium">{report.summary || "No summary"}</TextLink></Td>
-                            <Td>{transaction && (investee ? transaction.commodity : `${transaction.investee.name}, ${transaction.commodity}`)}</Td>
-                            <Td amount>{report.reportedVolume === null ? "Not measured" : formatVolume(report.reportedVolume, transaction?.unit ?? "")}</Td>
-                            <Td>{report.publishedAt && formatDate(report.publishedAt)}</Td>
-                          </tr>
+                          <li key={report.id} className="border-b py-3.5 last:border-b-0">
+                            <TextLink href={`${area}/reports/${report.id}`} className="line-clamp-2 font-medium">{report.summary || "No summary"}</TextLink>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {transaction && `${nameFor(area, transaction)}. `}
+                              {report.reportedVolume === null ? "Not measured" : `${formatVolume(report.reportedVolume, transaction?.unit ?? "")} verified`}
+                              {report.publishedAt && `, published ${formatDate(report.publishedAt)}`}
+                            </p>
+                          </li>
                         );
                       })}
-                    </tbody>
-                  </Table>
-                )}
-            </section>
+                    </ul>
+                  )}
+              </Panel>
+            </div>
+            <TransactionTable transactions={transactions} viewer={role} />
           </>
         )}
     </>

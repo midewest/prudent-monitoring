@@ -1,10 +1,11 @@
 "use client";
 
 import { useActionState } from "react";
+import { Button } from "@/components/ui/button";
 import { signIn } from "@/lib/auth/actions";
 
 const field =
-  "mt-1.5 w-full rounded-lg border border-input px-3 py-2.5 text-base outline-offset-2 focus-visible:border-ring focus-visible:outline-2";
+  "mt-2 h-11 w-full rounded-lg border border-input bg-card px-3 text-base font-normal outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
 export function LoginForm() {
   const [state, action, pending] = useActionState(signIn, null);
@@ -36,13 +37,7 @@ export function LoginForm() {
       <p id="sign-in-error" role="alert" className="text-sm text-destructive empty:hidden">
         {state?.error}
       </p>
-      <button
-        type="submit"
-        disabled={pending}
-        className="rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-lg shadow-brand/30 outline-offset-2 transition-transform hover:-translate-y-0.5 focus-visible:outline-2 disabled:translate-y-0 disabled:opacity-60"
-      >
-        {pending ? "Signing in…" : "Sign in"}
-      </button>
+      <Button type="submit" size="lg" disabled={pending}>{pending ? "Signing in…" : "Sign in"}</Button>
     </form>
   );
 }

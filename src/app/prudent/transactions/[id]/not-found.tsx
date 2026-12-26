@@ -1,12 +1,9 @@
-import { TextLink } from "@/components/text-link";
+import { NotFoundMessage } from "@/components/not-found-message";
 
 export default function TransactionNotFound() {
   return (
-    <>
-      <h1 className="mt-3 text-2xl font-semibold">Transaction not found</h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        There is no transaction at this address. Go back to the <TextLink href="/prudent" className="underline">portfolio overview</TextLink> to find it.
-      </p>
-    </>
+    <NotFoundMessage title="Transaction not found" back={{ href: "/prudent", label: "Portfolio overview" }}>
+      There is no transaction at this address. The portfolio overview lists them all.
+    </NotFoundMessage>
   );
 }

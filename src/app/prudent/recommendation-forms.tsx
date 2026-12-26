@@ -16,7 +16,7 @@ export function NewRecommendation({ id, transaction, report, readers }: { id: st
   const [state, action, pending] = useActionState(addRecommendation, null);
   const input = useId();
   return (
-    <form key={state?.id ?? id} action={action} className="mt-6 flex max-w-2xl flex-col items-start gap-4">
+    <form key={state?.id ?? id} action={action} className="flex max-w-2xl flex-col items-start gap-4">
       <input type="hidden" name="id" value={state?.id ?? id} />
       <input type="hidden" name="transaction" value={transaction} />
       <input type="hidden" name="report" value={report} />

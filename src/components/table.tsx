@@ -1,19 +1,24 @@
 import type { ReactNode } from "react";
 
-/** A table that scrolls sideways on narrow screens instead of squeezing the amounts. */
+/**
+ * A table for the inside of a flush panel. It scrolls sideways when the amounts don't fit, and on a phone each
+ * row becomes a block. Roles are written out because browsers drop them when rows stop being laid out as rows.
+ */
 export function Table({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div role="region" aria-label={label} tabIndex={0} className="card mt-3 overflow-x-auto outline-offset-2 focus-visible:outline-2">
-      <table className="w-full text-left text-sm [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-accent/50 [&_tbody_tr:last-child_td]:border-b-0">{children}</table>
+    <div role="region" aria-label={label} tabIndex={0} className="overflow-x-auto -outline-offset-2 focus-visible:outline-2">
+      <table role="table" className="stack-table w-full text-left text-sm sm:[&_tbody_tr:hover]:bg-muted sm:[&_tbody_tr:last-child_td]:border-b-0">{children}</table>
     </div>
   );
 }
 
-const cell = (amount?: boolean) => `px-4 whitespace-nowrap first:pl-5 last:pr-5 ${amount ? "text-right tabular-nums" : ""}`;
+const cell = (amount?: boolean) => `px-3 first:pl-5 last:pr-5 sm:first:pl-6 sm:last:pr-6 whitespace-nowrap ${amount ? "text-right tabular-nums" : ""}`;
 
+export const Tr = ({ children }: { children: ReactNode }) => <tr role="row" className="transition-colors">{children}</tr>;
 export const Th = ({ amount, children }: { amount?: boolean; children: ReactNode }) => (
-  <th scope="col" className={`${cell(amount)} border-b border-border bg-accent py-2.5 text-xs font-semibold tracking-wider text-accent-foreground uppercase`}>{children}</th>
+  <th role="columnheader" scope="col" className={`${cell(amount)} border-b bg-muted py-2.5 text-xs font-medium text-muted-foreground`}>{children}</th>
 );
-export const Td = ({ amount, children }: { amount?: boolean; children: ReactNode }) => (
-  <td className={`${cell(amount)} border-b border-border py-3.5 align-top`}>{children}</td>
+/** `label` repeats the column's heading, for when a phone shows the row as a block. */
+export const Td = ({ amount, label, children }: { amount?: boolean; label?: string; children: ReactNode }) => (
+  <td role="cell" data-label={label} className={`${cell(amount)} border-b py-3.5 align-top`}>{children}</td>
 );

@@ -1,10 +1,9 @@
 /** A check mark inside a seal: something has been looked at. Decorative, as the name sits beside it. */
-export function LogoMark({ className = "size-8" }: { className?: string }) {
+export function LogoMark({ className = "size-8", inverse }: { className?: string; inverse?: boolean }) {
   return (
     <svg viewBox="0 0 32 32" aria-hidden className={className}>
-      <rect width="32" height="32" rx="9" fill="var(--brand)" />
-      <circle cx="16" cy="16" r="9.5" fill="none" stroke="#fff" strokeOpacity="0.45" strokeWidth="1.5" strokeDasharray="3 2.4" />
-      <path d="m11 16.5 3.4 3.4L21.5 12.5" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <rect width="32" height="32" rx="8" fill={inverse ? "#fff" : "var(--brand)"} />
+      <path d="m9 16.6 4.7 4.7L23.4 11.6" fill="none" stroke={inverse ? "var(--brand)" : "#fff"} strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

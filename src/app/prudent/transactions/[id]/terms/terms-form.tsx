@@ -31,7 +31,7 @@ export function TermsForm({ transaction, unit, seen }: { transaction: string; un
   }
 
   return (
-    <form key={JSON.stringify(opened)} action={action} onChange={(event) => preview(event.currentTarget)} className="mt-8 flex flex-col gap-6">
+    <form key={JSON.stringify(opened)} action={action} onChange={(event) => preview(event.currentTarget)} className="flex flex-col gap-6">
       <input type="hidden" name="id" value={transaction} />
       <input type="hidden" name="seen" value={JSON.stringify(opened)} />
       <FormField id={`${prefix}-expected`} label={`Expected volume (${unit})`} error={errors.expected}
@@ -42,11 +42,11 @@ export function TermsForm({ transaction, unit, seen }: { transaction: string; un
         hint="An alert is raised when verified procurement falls short of the expected volume by more than this.">
         <Input {...control("threshold")} required />
       </FormField>
-      <p role="status" className="rounded-md border p-4 text-sm empty:hidden">{!state?.outdated && effect}</p>
+      <p role="status" className="rounded-xl bg-accent p-4 text-sm text-accent-foreground empty:hidden">{!state?.outdated && effect}</p>
       <p role="alert" className="text-sm text-destructive empty:hidden">
         {state?.message ?? (Object.keys(errors).length > 0 ? "Nothing was saved. Fix the fields marked above." : null)}
       </p>
-      <div className="flex items-center gap-5">
+      <div className="flex items-center gap-5 border-t pt-6">
         {!state?.outdated && <Button type="submit" disabled={pending}>{pending ? "Saving…" : "Save terms"}</Button>}
         <TextLink href={`/prudent/transactions/${transaction}`} className="text-sm">{state?.outdated ? "Open the transaction" : "Cancel"}</TextLink>
       </div>

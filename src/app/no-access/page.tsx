@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
+import { LogoMark } from "@/components/logo";
 import { PageLoading } from "@/components/page-loading";
 import { SignOutButton } from "@/components/sign-out-button";
 import { getAccess } from "@/lib/auth/access";
@@ -11,10 +12,13 @@ export const metadata: Metadata = { title: "Account not set up" };
 /** Signed in, but the profile is missing or incomplete. */
 export default function NoAccessPage() {
   return (
-    <main className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center px-6 py-16">
-      <Suspense fallback={<PageLoading />}>
-        <NoAccess />
-      </Suspense>
+    <main className="flex flex-1 items-center justify-center px-4 py-16">
+      <div className="panel w-full max-w-lg p-6 sm:p-10">
+        <LogoMark className="size-10" />
+        <Suspense fallback={<PageLoading small />}>
+          <NoAccess />
+        </Suspense>
+      </div>
     </main>
   );
 }
@@ -25,12 +29,12 @@ async function NoAccess() {
   if (access.status === "signed-out") redirect(access.ended ? SESSION_ENDED_PATH : LOGIN_PATH);
   return (
     <>
-      <h1 className="text-2xl font-semibold">Your account isn&apos;t set up yet</h1>
-      <p className="mt-2 mb-6 text-sm opacity-70">
+      <h1 className="mt-6 text-2xl font-semibold tracking-tight">Your account isn&apos;t set up yet</h1>
+      <p className="mt-2 mb-5 text-sm text-muted-foreground">
         You&apos;re signed in, but your account isn&apos;t linked to a role or organisation. Please
         contact Prudent, then sign in again.
       </p>
-      <SignOutButton />
+      <div className="-ml-3 w-fit"><SignOutButton /></div>
     </>
   );
 }

@@ -1,168 +1,208 @@
 @import "tailwindcss";
 
 /*
- * One accent, electric blue, used boldly; near-black ink, white and neutral grey around it.
- * Green, amber and red mean status and nothing else, and always come with an icon or words.
+ * Near-black, white and neutral grey with one accent, a clear blue. Green, amber and red mean status and
+ * nothing else, and always come with an icon or words.
+ *
+ * Three layers: the canvas, the panels on it, and the wells inside them. Depth comes from those three
+ * tones and a hairline. Only things that float over the page cast a shadow.
  */
 :root {
-  --background: #f3f4f9;
+  --background: #f3f4f7;
   --card: #ffffff;
-  --foreground: #0b0d17;
+  --muted: #f6f7f9;
+  --foreground: #0d0f16;
+  --muted-foreground: #595e6f;
   --popover: #ffffff;
-  --popover-foreground: #0b0d17;
-  --primary: #2b37f5;
+  --popover-foreground: #0d0f16;
+  --primary: #1d46f2;
   --primary-foreground: #ffffff;
-  --secondary: #e7e9fb;
-  --secondary-foreground: #171d78;
-  --muted: #ebedf4;
-  --muted-foreground: #555a6e;
-  --accent: #e9ebff;
-  --accent-foreground: #131a8c;
-  --border: #dde0ec;
-  --input: #848a9f;
-  --ring: #2b37f5;
-  --link: #1f2bd6;
-  /* The accent's own shades, the same in light and dark. */
-  --brand: #2b37f5;
-  --brand-deep: #121784;
-  --brand-bright: #6ea8ff;
-  --ink: #090b17;
-  --grid: rgb(43 55 245 / 0.09);
+  --secondary: #eceef3;
+  --secondary-foreground: #0d0f16;
+  --accent: #edf1ff;
+  --accent-foreground: #1433a8;
+  --border: #e1e4eb;
+  --input: #868c9e;
+  --ring: #1d46f2;
+  --link: #1a3fdc;
+  /* The empty part of a bar drawn in the accent. */
+  --track: #dfe5fc;
+  /* The accent as a surface, and the near-black of the side rail. Both carry white text in either theme. */
+  --brand: #1d46f2;
+  --ink: #0b0d14;
   /* Status only. */
-  --good: #04701a;
-  --destructive: #bb2317;
+  --good: #0a6b2b;
+  --good-soft: #e4f4e9;
+  --warn: #855000;
+  --warn-soft: #fdf1da;
+  --destructive: #b42318;
+  --destructive-soft: #fdebe9;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --background: #0a0c12;
+    --card: #13161f;
+    --muted: #191d28;
+    --foreground: #eceef5;
+    --muted-foreground: #a2a8ba;
+    --popover: #171b26;
+    --popover-foreground: #eceef5;
+    --primary: #6d8aff;
+    --primary-foreground: #080a12;
+    --secondary: #232836;
+    --secondary-foreground: #eceef5;
+    --accent: #1b2447;
+    --accent-foreground: #cad5ff;
+    --border: #272c3a;
+    --input: #6a7187;
+    --ring: #8ea5ff;
+    --link: #9bb0ff;
+    --track: #263056;
+    --brand: #2546dc;
+    --ink: #06070b;
+    --good: #62d183;
+    --good-soft: #12291a;
+    --warn: #f2bf60;
+    --warn-soft: #2e230e;
+    --destructive: #ff948b;
+    --destructive-soft: #351816;
+  }
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-card: var(--card);
+  --color-muted: var(--muted);
   --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-link: var(--link);
+  --color-track: var(--track);
   --color-brand: var(--brand);
-  --color-brand-deep: var(--brand-deep);
-  --color-brand-bright: var(--brand-bright);
   --color-ink: var(--ink);
   --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
   --color-destructive: var(--destructive);
-  --font-sans: var(--font-body);
-  --font-display: var(--font-heading);
-  --font-mono: var(--font-geist-mono);
+  --color-destructive-soft: var(--destructive-soft);
+  --font-sans: var(--font-body), system-ui, sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #080a13;
-    --card: #11141f;
-    --foreground: #eceef8;
-    --popover: #151927;
-    --popover-foreground: #eceef8;
-    --primary: #7a85ff;
-    --primary-foreground: #0a0c1c;
-    --secondary: #1f2338;
-    --secondary-foreground: #d6daff;
-    --muted: #1a1e2d;
-    --muted-foreground: #a4a9be;
-    --accent: #1b2150;
-    --accent-foreground: #cfd4ff;
-    --border: #272c41;
-    --input: #6c728f;
-    --ring: #8f99ff;
-    --link: #9ea8ff;
-    --brand: #3d49ff;
-    --ink: #04050c;
-    --grid: rgb(122 133 255 / 0.1);
-    --good: #52d06c;
-    --destructive: #ff8e84;
-  }
+/*
+ * The type scale, one size per job: xs notes and column heads, sm interface text and tables, base prose and
+ * fields, lg panel titles, xl a figure beside others, 2xl a figure that leads its panel, 3xl page titles,
+ * 4xl the one figure a dashboard leads with.
+ */
+@theme {
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.4375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5625rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 2.125rem;
+  --text-3xl: 2rem;
+  --text-3xl--line-height: 2.375rem;
+  --text-4xl: 3.25rem;
+  --text-4xl--line-height: 3.375rem;
 }
 
 @layer base {
   * {
     border-color: var(--border);
   }
+  html {
+    accent-color: var(--primary);
+    scrollbar-color: var(--input) transparent;
+  }
   body {
     background-color: var(--background);
-    background-image: radial-gradient(var(--grid) 1px, transparent 1px);
-    background-size: 22px 22px;
     color: var(--foreground);
-    font-family: var(--font-body), Arial, Helvetica, sans-serif;
+    font-family: var(--font-sans);
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  ::selection {
+    background-color: var(--primary);
+    color: var(--primary-foreground);
   }
   :focus-visible {
     outline-color: var(--ring);
   }
 }
 
-/* A raised white surface. */
-@utility card {
+/* A panel resting on the canvas. */
+@utility panel {
   background-color: var(--card);
   border: 1px solid var(--border);
-  border-radius: 1rem;
-  box-shadow: 0 1px 2px rgb(9 11 23 / 0.05), 0 18px 36px -28px rgb(18 23 132 / 0.45);
+  border-radius: 0.875rem;
 }
 
-/* Diagonal lines in the current colour: the part of a bar that is missing. */
-@utility hatch {
-  background-image: repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 6px);
-}
-
-/* Headings are styled here so that every page shares them. Not in a layer, so they beat utility classes. */
-main h1 {
-  font-family: var(--font-heading), var(--font-body), sans-serif;
-  font-size: clamp(1.9rem, 1.2rem + 2.4vw, 2.75rem);
-  font-weight: 750;
-  letter-spacing: -0.028em;
-  line-height: 1.05;
-}
-main h2 {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  font-family: var(--font-heading), var(--font-body), sans-serif;
-  font-size: 1.3rem;
-  font-weight: 700;
-  letter-spacing: -0.012em;
-}
-main h2::before {
-  content: "";
-  width: 0.5rem;
-  height: 1.1rem;
-  flex: none;
-  border-radius: 3px;
-  background: linear-gradient(180deg, var(--brand-bright), var(--brand));
-}
-main :is(input:not([type="checkbox"], [type="radio"], [type="file"]), textarea, select) {
-  background-color: var(--card);
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
+/* On a phone each row of a table becomes a block: its first cell a heading, the rest labelled lines. */
+@media (width < 40rem) {
+  .stack-table,
+  .stack-table tbody,
+  .stack-table tr {
+    display: block;
   }
-  to {
-    opacity: 1;
-    transform: none;
+  .stack-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
-}
-@media (prefers-reduced-motion: no-preference) {
-  main > * {
-    animation: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  .stack-table tr {
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--border);
   }
-  main > :nth-child(2) { animation-delay: 60ms; }
-  main > :nth-child(3) { animation-delay: 120ms; }
-  main > :nth-child(4) { animation-delay: 180ms; }
-  main > :nth-child(n + 5) { animation-delay: 240ms; }
+  .stack-table tr:last-child {
+    border-bottom: 0;
+  }
+  .stack-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: 1.5rem;
+    padding: 0.25rem 0;
+    border: 0;
+    text-align: right;
+    white-space: normal;
+  }
+  .stack-table td:first-child {
+    display: block;
+    padding-bottom: 0.5rem;
+    text-align: left;
+  }
+  .stack-table td:empty {
+    display: none;
+  }
+  .stack-table td:not(:first-child)::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--muted-foreground);
+  }
 }

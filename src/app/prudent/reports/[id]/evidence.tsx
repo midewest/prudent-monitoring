@@ -12,12 +12,12 @@ type File = { id: string; name: string };
 
 export function EvidenceList({ files, editable }: { files: File[]; editable: boolean }) {
   const [state, remove, removing] = useActionState(removeEvidence, null);
-  if (files.length === 0) return <p className="mt-3 text-sm text-muted-foreground">No evidence has been added.</p>;
+  if (files.length === 0) return <p className="text-sm text-muted-foreground">No evidence has been added.</p>;
   return (
     <>
-      <ul className="mt-3 border-t text-sm">
+      <ul className="-mt-2 text-sm">
         {files.map((file) => (
-          <li key={file.id} className="flex items-center justify-between gap-4 border-b py-2.5">
+          <li key={file.id} className="flex items-center justify-between gap-4 border-b py-3 last:border-b-0">
             <EvidenceLink id={file.id} name={file.name} />
             {editable && (
               <form action={remove}>
@@ -39,7 +39,7 @@ export function EvidenceUpload({ report }: { report: string }) {
   const id = useId();
   const error = tooLarge ? TOO_LARGE : state?.message;
   return (
-    <form action={upload} className="mt-6">
+    <form action={upload} className="mt-5 border-t pt-5">
       <input type="hidden" name="report" value={report} />
       <FormField id={id} label="Add evidence" hint={RULES} error={error}>
         <div className="flex flex-wrap gap-3">

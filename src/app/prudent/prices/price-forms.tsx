@@ -18,7 +18,7 @@ export function UpdateButton() {
     }
   }, null);
   return (
-    <form action={action} className="flex flex-col items-start gap-3">
+    <form action={action} className="flex max-w-sm flex-col items-start gap-2 sm:items-end sm:text-right">
       <Button type="submit" disabled={pending}>{pending ? "Asking Eurostat…" : "Update from Eurostat"}</Button>
       <p role="status" className={`text-sm empty:hidden ${state?.tone === "problem" ? "text-destructive" : ""}`}>{pending ? "This can take up to half a minute." : state?.message}</p>
     </form>

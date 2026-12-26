@@ -27,7 +27,7 @@ export function ReportForm({ id, unit, transaction, version, initial }: Props) {
   const field = (name: Field) => ({ id: `${prefix}-${name}`, error: errors[name] });
 
   return (
-    <form key={opened} action={action} className="mt-8 flex flex-col gap-6">
+    <form key={opened} action={action} className="flex flex-col gap-6">
       <input type="hidden" name="id" value={state?.id || id} />
       {version
         ? <input type="hidden" name="version" value={opened} />
@@ -45,7 +45,7 @@ export function ReportForm({ id, unit, transaction, version, initial }: Props) {
       <p role="alert" className="text-sm text-destructive empty:hidden">
         {state?.message ?? (Object.keys(errors).length > 0 ? "Nothing was saved. Fix the fields marked above." : null)}
       </p>
-      <div className="flex items-center gap-5">
+      <div className="flex items-center gap-5 border-t pt-6">
         {!state?.outdated && (
           <Button type="submit" disabled={pending}>{pending ? "Saving…" : version ? "Save changes" : "Save draft"}</Button>
         )}

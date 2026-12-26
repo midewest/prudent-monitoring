@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ReportForm } from "@/app/prudent/reports/report-form";
+import { FormPage } from "@/components/form-page";
 import { PageLoading } from "@/components/page-loading";
 import { ResetOnHide } from "@/components/reset-on-hide";
-import { TextLink } from "@/components/text-link";
 import { requireRole } from "@/lib/auth/access";
 import { getReport } from "@/lib/reports/data";
 import { getTransaction } from "@/lib/transactions/data";
@@ -29,18 +29,13 @@ async function EditReport({ params }: Pick<Props, "params">) {
   const transaction = await getTransaction(report.transactionId);
   if (!transaction) notFound();
   return (
-    <div className="max-w-xl">
-      <TextLink href={`/prudent/reports/${report.id}`} className="text-sm">Monitoring report</TextLink>
-      <h1 className="mt-3 text-2xl font-semibold">Edit draft report</h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        {transaction.investee.name}, {transaction.commodity}
-      </p>
+    <FormPage back={{ href: `/prudent/reports/${report.id}`, label: "Monitoring report" }} title="Edit draft report" note={`${transaction.investee.name}, ${transaction.commodity}`}>
       <ResetOnHide>
         <ReportForm
           id={report.id} version={report.version} unit={transaction.unit}
           initial={{ summary: report.summary ?? "", findings: report.findings ?? "", volume: report.reportedVolume?.toString() ?? "" }}
         />
       </ResetOnHide>
-    </div>
+    </FormPage>
   );
 }

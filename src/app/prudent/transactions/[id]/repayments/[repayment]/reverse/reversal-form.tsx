@@ -26,7 +26,7 @@ export function ReversalForm({ transaction, repayment, id, readers }: { transact
   const [state, action, pending] = useActionState(send, null);
   const input = useId();
   return (
-    <form action={action} className="mt-8 flex flex-col gap-6">
+    <form action={action} className="mt-7 flex flex-col gap-6">
       <input type="hidden" name="id" value={state?.id ?? id} />
       <input type="hidden" name="transaction" value={transaction} />
       <input type="hidden" name="repayment" value={repayment} />
@@ -34,7 +34,7 @@ export function ReversalForm({ transaction, repayment, id, readers }: { transact
         <Textarea {...controlProps(input, state?.error)} name="reason" defaultValue={state?.reason} required maxLength={500} rows={3} disabled={state?.closed} />
       </FormField>
       <p role="alert" className="text-sm text-destructive empty:hidden">{state?.message}</p>
-      <div className="flex items-center gap-5">
+      <div className="flex items-center gap-5 border-t pt-6">
         {!state?.closed && <Button type="submit" variant="destructive" disabled={pending}>{pending ? "Reversing…" : "Reverse repayment"}</Button>}
         <TextLink href={`/prudent/transactions/${transaction}`} className="text-sm">{state?.closed ? "Open the transaction" : "Cancel"}</TextLink>
       </div>

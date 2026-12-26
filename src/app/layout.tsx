@@ -1,20 +1,12 @@
 import type { Metadata } from "next";
-import { Bricolage_Grotesque, Geist_Mono, Instrument_Sans } from "next/font/google";
+import { Reddit_Sans } from "next/font/google";
 import "./globals.css";
 
-const body = Instrument_Sans({
+// One family throughout. Chosen because it draws the naira sign itself, which most don't, and has digits of
+// equal width for columns of amounts. The sign is in the "latin-ext" part.
+const body = Reddit_Sans({
   variable: "--font-body",
   subsets: ["latin", "latin-ext"],
-});
-
-const heading = Bricolage_Grotesque({
-  variable: "--font-heading",
-  subsets: ["latin", "latin-ext"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
@@ -24,11 +16,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      lang="en"
-      className={`${body.variable} ${heading.variable} ${geistMono.variable} h-full antialiased`}
-    >
-      <body className="min-h-full flex flex-col">{children}</body>
+    <html lang="en" className={`${body.variable} h-full antialiased`}>
+      <body className="flex min-h-full flex-col">{children}</body>
     </html>
   );
 }

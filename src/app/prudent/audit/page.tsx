@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { AuditTimeline } from "@/app/prudent/audit-timeline";
+import { PageHeader } from "@/components/page-header";
 import { PageLoading } from "@/components/page-loading";
-import { TextLink } from "@/components/text-link";
+import { Panel } from "@/components/panel";
+import { Button } from "@/components/ui/button";
 import { listAudit } from "@/lib/audit/data";
 import { requireRole } from "@/lib/auth/access";
 import { getTransaction } from "@/lib/transactions/data";
@@ -33,20 +36,22 @@ async function Audit({ searchParams }: Pick<Props, "searchParams">) {
   const to = (target: number) => `/prudent/audit?${new URLSearchParams({ ...(transaction && { transaction: transaction.id }), page: String(target) })}`;
   return (
     <>
-      {transaction && <TextLink href={`/prudent/transactions/${transaction.id}`} className="text-sm">{transaction.investee.name}</TextLink>}
-      <h1 className={`text-2xl font-semibold ${transaction ? "mt-3" : ""}`}>{transaction ? "Transaction history" : "Audit trail"}</h1>
-      <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+      <PageHeader
+        back={transaction ? { href: `/prudent/transactions/${transaction.id}`, label: transaction.investee.name } : undefined}
+        title={transaction ? "Transaction history" : "Audit trail"}
+      >
         {transaction ? `Everything recorded on the ${transaction.commodity} transaction financed by ${transaction.investor.name}` : "Everything recorded in the system"}
         , newest first. Entries are made by the database and can&apos;t be changed or deleted. Only Prudent can see them. Times are in Lagos.
-      </p>
-      <p className="mt-6 text-sm">{total === 1 ? "1 entry" : `${total.toLocaleString("en-NG")} entries`}{pages > 1 && `, page ${page} of ${pages}`}</p>
-      <AuditTimeline entries={entries} showTransaction={!transaction} />
-      {pages > 1 && (
-        <nav aria-label="Pages" className="mt-6 flex justify-between text-sm">
-          {page > 1 ? <TextLink href={to(page - 1)}>Newer entries</TextLink> : <span />}
-          {page < pages && <TextLink href={to(page + 1)}>Older entries</TextLink>}
-        </nav>
-      )}
+      </PageHeader>
+      <Panel className="mt-7" title={<>{total === 1 ? "1 entry" : `${total.toLocaleString("en-NG")} entries`}{pages > 1 && `, page ${page} of ${pages}`}</>}>
+        <AuditTimeline entries={entries} showTransaction={!transaction} />
+        {pages > 1 && (
+          <nav aria-label="Pages" className="mt-6 flex justify-between border-t pt-5">
+            {page > 1 ? <Button asChild variant="outline"><Link href={to(page - 1)}>Newer entries</Link></Button> : <span />}
+            {page < pages && <Button asChild variant="outline"><Link href={to(page + 1)}>Older entries</Link></Button>}
+          </nav>
+        )}
+      </Panel>
     </>
   );
 }

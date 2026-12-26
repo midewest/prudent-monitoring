@@ -5,11 +5,14 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { NewRecommendation, RecommendationSteps } from "@/app/prudent/recommendation-forms";
 import { Fact, Facts } from "@/components/facts";
+import { Findings } from "@/components/findings";
+import { PageHeader } from "@/components/page-header";
 import { PageLoading } from "@/components/page-loading";
+import { Columns, Panel, Quiet } from "@/components/panel";
 import { RecommendationList } from "@/components/recommendation-list";
 import { ReportStatus } from "@/components/report-status";
 import { ResetOnHide } from "@/components/reset-on-hide";
-import { TextLink } from "@/components/text-link";
+import { ReportStages } from "@/components/report-stages";
 import { Button } from "@/components/ui/button";
 import { requireRole } from "@/lib/auth/access";
 import { alertEffect } from "@/lib/alerts/effect";
@@ -42,87 +45,85 @@ async function Details({ params }: Pick<PageProps<"/prudent/reports/[id]">, "par
   const { status, reportedVolume } = report;
   return (
     <>
-      <TextLink href={`/prudent/transactions/${transaction.id}`} className="text-sm">{investee.name}</TextLink>
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">Monitoring report</h1>
-        <ReportStatus status={status} />
-      </div>
-      <p className="mt-1 text-muted-foreground">{transaction.commodity}, financed by {investor.name}</p>
+      <PageHeader back={{ href: `/prudent/transactions/${transaction.id}`, label: investee.name }} title="Monitoring report" status={<ReportStatus status={status} />}>
+        {`${transaction.commodity}, financed by ${investor.name}`}
+      </PageHeader>
 
-      <section className="mt-6 max-w-2xl rounded-md border p-5" aria-label="Next step">
-        <p className="text-sm">{NEXT_STEP[status](transaction)}</p>
-        {status !== "published" && (
-          <div className="mt-4">
-            <ResetOnHide>
-              <Steps id={report.id} version={report.version} status={status} publishing={<Consequences {...{ report, transaction }} />}>
-                {status === "draft" && <Button asChild variant="outline"><Link href={`/prudent/reports/${report.id}/edit`}>Edit draft</Link></Button>}
-              </Steps>
-            </ResetOnHide>
-          </div>
-        )}
-      </section>
-
-      <div className="mt-10 grid gap-10 md:grid-cols-2">
-        <Facts title="Procurement">
-          <Fact label={VOLUME_LABEL[status]}>
-            {reportedVolume === null ? "Not measured" : formatVolume(reportedVolume, unit)}
-          </Fact>
-          <Fact label="Expected volume">{expectedVolume === null ? "Not set" : formatVolume(expectedVolume, unit)}</Fact>
-          {reportedVolume !== null && expectedVolume !== null && (
-            <Fact label="Against expected">{against(deviationPct(expectedVolume, reportedVolume))}</Fact>
-          )}
-          <Fact label="Verified volume on the transaction">
-            {verifiedVolume === null ? "None yet" : formatVolume(verifiedVolume, unit)}
-            {status === "published" && reportedVolume !== null && (
-              <span className="block text-muted-foreground">
-                {transaction.verifiedReportId === report.id ? "From this report" : "From a later report"}
-              </span>
-            )}
-          </Fact>
-        </Facts>
-        <Facts title="Sign-off">
-          <Fact label="Drafted">{signed(report.created)}</Fact>
-          <Fact label="Verified">{report.verified ? signed(report.verified) : "Not yet"}</Fact>
-          <Fact label="Published">{report.published ? signed(report.published) : "Not yet"}</Fact>
-        </Facts>
-      </div>
-
-      <section className="mt-10 max-w-2xl">
-        <h2 className="text-lg font-semibold">Summary</h2>
-        <p className="mt-2 text-sm whitespace-pre-line break-words">{report.summary}</p>
-        <h2 className="mt-6 text-lg font-semibold">Findings</h2>
-        <p className="mt-2 text-sm whitespace-pre-line break-words">
-          {report.findings ?? <span className="text-muted-foreground">No findings were recorded.</span>}
-        </p>
-      </section>
-
-      <section className="mt-10 max-w-2xl">
-        <h2 className="text-lg font-semibold">Evidence</h2>
-        <ResetOnHide>
-          <EvidenceList files={report.evidence} editable={status === "draft"} />
-          {status === "draft" && <EvidenceUpload report={report.id} />}
-        </ResetOnHide>
-        {status === "verified" && <p className="mt-3 text-sm text-muted-foreground">Evidence is fixed once a report is verified. Return it to draft to change it.</p>}
-      </section>
-
-      <section className="mt-10">
-        <h2 className="text-lg font-semibold">Recommendations</h2>
-        {status !== "published"
-          ? <p className="mt-3 text-sm text-muted-foreground">Recommendations can be added once this report is published.</p>
-          : (
-            <>
-              {recommendations.length > 0 && (
-                <RecommendationList
-                  items={recommendations}
-                  steps={({ id, status }, textId) => <ResetOnHide><RecommendationSteps id={id} status={status} describedBy={textId} /></ResetOnHide>}
-                />
-              )}
+      <section className="panel mt-7 grid gap-x-10 gap-y-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-center" aria-label="Next step">
+        <ReportStages status={status} />
+        <div className="lg:border-l lg:pl-10">
+          <p className="max-w-[68ch] text-sm">{NEXT_STEP[status](transaction)}</p>
+          {status !== "published" && (
+            <div className="mt-4">
               <ResetOnHide>
-                <NewRecommendation id={randomUUID()} transaction={transaction.id} report={report.id} readers={`${investor.name} and ${investee.name}`} />
+                <Steps id={report.id} version={report.version} status={status} publishing={<Consequences {...{ report, transaction }} />}>
+                  {status === "draft" && <Button asChild variant="outline"><Link href={`/prudent/reports/${report.id}/edit`}>Edit draft</Link></Button>}
+                </Steps>
               </ResetOnHide>
-            </>
+            </div>
           )}
+        </div>
       </section>
+
+      <Columns
+        main={(
+          <>
+            <Findings summary={report.summary} findings={report.findings} />
+            <Panel title="Evidence">
+              <ResetOnHide>
+                <EvidenceList files={report.evidence} editable={status === "draft"} />
+                {status === "draft" && <EvidenceUpload report={report.id} />}
+              </ResetOnHide>
+              {status === "verified" && <Quiet className="mt-4">Evidence is fixed once a report is verified. Return it to draft to change it.</Quiet>}
+            </Panel>
+            <Panel title="Recommendations">
+              {status !== "published"
+                ? <Quiet>Recommendations can be added once this report is published.</Quiet>
+                : (
+                  <>
+                    {recommendations.length > 0 && (
+                      <div className="mb-6 border-b pb-6">
+                        <RecommendationList
+                          items={recommendations}
+                          steps={({ id, status }, textId) => <ResetOnHide><RecommendationSteps id={id} status={status} describedBy={textId} /></ResetOnHide>}
+                        />
+                      </div>
+                    )}
+                    <ResetOnHide>
+                      <NewRecommendation id={randomUUID()} transaction={transaction.id} report={report.id} readers={`${investor.name} and ${investee.name}`} />
+                    </ResetOnHide>
+                  </>
+                )}
+            </Panel>
+          </>
+        )}
+        side={(
+          <>
+            <Facts title="Procurement">
+              <Fact label={VOLUME_LABEL[status]}>
+                {reportedVolume === null ? "Not measured" : formatVolume(reportedVolume, unit)}
+              </Fact>
+              <Fact label="Expected volume">{expectedVolume === null ? "Not set" : formatVolume(expectedVolume, unit)}</Fact>
+              {reportedVolume !== null && expectedVolume !== null && (
+                <Fact label="Against expected">{against(deviationPct(expectedVolume, reportedVolume))}</Fact>
+              )}
+              <Fact label="Verified volume on the transaction">
+                {verifiedVolume === null ? "None yet" : formatVolume(verifiedVolume, unit)}
+                {status === "published" && reportedVolume !== null && (
+                  <span className="block text-muted-foreground">
+                    {transaction.verifiedReportId === report.id ? "From this report" : "From a later report"}
+                  </span>
+                )}
+              </Fact>
+            </Facts>
+            <Facts title="Sign-off">
+              <Fact label="Drafted">{signed(report.created)}</Fact>
+              <Fact label="Verified">{report.verified ? signed(report.verified) : "Not yet"}</Fact>
+              <Fact label="Published">{report.published ? signed(report.published) : "Not yet"}</Fact>
+            </Facts>
+          </>
+        )}
+      />
     </>
   );
 }

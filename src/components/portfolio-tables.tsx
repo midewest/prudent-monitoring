@@ -1,84 +1,88 @@
-import { ProcurementGauge } from "@/components/procurement-gauge";
+import { AlertIcon, CheckIcon } from "@/components/icons";
+import { Panel } from "@/components/panel";
+import { nameFor, type Area } from "@/components/position";
+import { ProcurementGauge, ProcurementScale } from "@/components/procurement-gauge";
 import { ProcurementStatus } from "@/components/procurement-status";
-import { Table, Td, Th } from "@/components/table";
+import { Table, Td, Th, Tr } from "@/components/table";
 import { TextLink } from "@/components/text-link";
+import { Badge } from "@/components/ui/badge";
 import type { Alert } from "@/lib/alerts/data";
-import type { HOME_PATH, Role } from "@/lib/auth/roles";
-import { formatDate, formatNaira, formatPercent, formatVolume } from "@/lib/format";
+import type { Role } from "@/lib/auth/roles";
+import { formatDate, formatNaira, formatPercent } from "@/lib/format";
 import type { Transaction } from "@/lib/transactions/data";
 
-type Area = (typeof HOME_PATH)[Role];
-
-/** What the signed-in user's organisation calls a transaction: its counterparty, or for an investee its goods. */
-const nameFor = (area: Area, { investee, commodity }: Transaction) => (area === "/investee" ? commodity : `${investee.name}, ${commodity}`);
-
+/** What needs attention across a portfolio, each with the scale that shows why. */
 export function OpenAlerts({ alerts, transactions, area }: { alerts: Alert[]; transactions: Transaction[]; area: Area }) {
   return (
-    <section className="mt-10">
-      <h2 className="text-lg font-semibold">Open risk alerts</h2>
+    <Panel title="Open risk alerts" flush action={alerts.length > 0 && <Badge variant="bad">{alerts.length} open</Badge>}>
       {alerts.length === 0
-        ? <p className="mt-3 text-sm text-muted-foreground">Verified procurement is within its threshold wherever it has been measured.</p>
+        ? (
+          <p className="flex items-center gap-3 px-5 py-6 text-sm text-muted-foreground sm:px-6">
+            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-good-soft text-good"><CheckIcon /></span>
+            Verified procurement is within its threshold wherever it has been measured.
+          </p>
+        )
         : (
-          <Table label="Open risk alerts">
-            <thead><tr><Th>Transaction</Th><Th amount>Expected</Th><Th amount>Verified</Th><Th amount>Shortfall</Th><Th amount>Threshold</Th><Th>Raised</Th></tr></thead>
-            <tbody>
-              {alerts.map((alert) => {
-                const transaction = transactions.find((t) => t.id === alert.transactionId);
-                return (
-                  <tr key={alert.id}>
-                    <Td>
-                      <TextLink href={`${area}/transactions/${alert.transactionId}`} className="font-medium">
+          <ul>
+            {alerts.map((alert) => {
+              const transaction = transactions.find((t) => t.id === alert.transactionId);
+              return (
+                <li key={alert.id} className="grid gap-x-10 gap-y-5 border-b px-5 py-6 last:border-b-0 sm:px-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] md:items-center">
+                  <div className="flex gap-4">
+                    <span className="grid size-10 shrink-0 place-items-center rounded-full bg-destructive-soft text-destructive"><AlertIcon /></span>
+                    <div className="min-w-0">
+                      <p className="text-2xl font-semibold tracking-tight text-destructive">{formatPercent(alert.shortfallPct)} <span className="text-sm font-medium tracking-normal">shortfall</span></p>
+                      <TextLink href={`${area}/transactions/${alert.transactionId}`} className="mt-0.5 block text-sm font-medium">
                         {transaction ? nameFor(area, transaction) : "Open the transaction"}
                       </TextLink>
-                    </Td>
-                    <Td amount>{formatVolume(alert.expectedVolume, alert.unit)}</Td>
-                    <Td amount>{formatVolume(alert.verifiedVolume, alert.unit)}</Td>
-                    <Td amount><strong className="font-semibold">{formatPercent(alert.shortfallPct)}</strong></Td>
-                    <Td amount>{formatPercent(alert.thresholdPct)}</Td>
-                    <Td>{formatDate(alert.raisedAt)}</Td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </Table>
+                      <p className="mt-0.5 text-xs text-muted-foreground">Raised {formatDate(alert.raisedAt)}, threshold {formatPercent(alert.thresholdPct)}</p>
+                    </div>
+                  </div>
+                  <ProcurementScale expected={alert.expectedVolume} verified={alert.verifiedVolume} thresholdPct={alert.thresholdPct} unit={alert.unit} />
+                  <p className="max-w-[72ch] text-sm md:col-span-2">{alert.explanation}</p>
+                </li>
+              );
+            })}
+          </ul>
         )}
-    </section>
+    </Panel>
   );
 }
 
 /** Each viewer sees the parties other than themselves. An investee isn't told who their investor is. */
 export function TransactionTable({ transactions, viewer }: { transactions: Transaction[]; viewer: Role }) {
   const investee = viewer === "investee";
+  const received = investee ? "Received" : "Deployed";
   return (
-    <section className="mt-10">
-      <h2 className="text-lg font-semibold">Transactions</h2>
+    <Panel title="Transactions" flush className="mt-6">
       <Table label="Transactions">
         <thead>
-          <tr>
-            {!investee && <Th>Investee</Th>}<Th>Commodity</Th>{viewer === "prudent" && <Th>Investor</Th>}
-            <Th amount>{investee ? "Received" : "Deployed"}</Th><Th amount>Repaid</Th><Th amount>Outstanding</Th><Th>Verified procurement</Th>
-          </tr>
+          <Tr>
+            <Th>{investee ? "Commodity" : "Investee"}</Th>{viewer === "prudent" && <Th>Investor</Th>}
+            <Th amount>{received}</Th><Th amount>Repaid</Th><Th amount>Outstanding</Th><Th>Verified procurement</Th>
+          </Tr>
         </thead>
         <tbody>
-          {transactions.map((t) => {
-            const link = (name: string) => <TextLink href={`/${viewer}/transactions/${t.id}`} className="font-medium">{name}</TextLink>;
-            return (
-              <tr key={t.id}>
-                {!investee && <Td>{link(t.investee.name)}</Td>}
-                <Td>{investee ? link(t.commodity) : t.commodity}</Td>
-                {viewer === "prudent" && <Td>{t.investor.name}</Td>}
-                <Td amount>{formatNaira(t.capitalDeployed)}</Td>
-                <Td amount>{formatNaira(t.repaid)}</Td>
-                <Td amount><strong className="font-semibold">{formatNaira(t.outstanding)}</strong></Td>
-                <Td>
+          {transactions.map((t) => (
+            <Tr key={t.id}>
+              <Td>
+                <TextLink href={`/${viewer}/transactions/${t.id}`} className="font-medium">{investee ? t.commodity : t.investee.name}</TextLink>
+                {!investee && <span className="block text-muted-foreground">{t.commodity}</span>}
+              </Td>
+              {viewer === "prudent" && <Td label="Investor">{t.investor.name}</Td>}
+              <Td amount label={received}>{formatNaira(t.capitalDeployed)}</Td>
+              <Td amount label="Repaid">{formatNaira(t.repaid)}</Td>
+              <Td amount label="Outstanding"><strong className="font-semibold">{formatNaira(t.outstanding)}</strong></Td>
+              <Td label="Procurement">
+                <div>
                   <ProcurementStatus procurement={t.procurement} />
-                  <ProcurementGauge expected={t.expectedVolume} verified={t.verifiedVolume} thresholdPct={t.thresholdPct} className="mt-2.5 w-40" />
-                </Td>
-              </tr>
-            );
-          })}
+                  <ProcurementGauge expected={t.expectedVolume} verified={t.verifiedVolume} thresholdPct={t.thresholdPct} className="mt-2.5 w-44" />
+                </div>
+              </Td>
+            </Tr>
+          ))}
         </tbody>
       </Table>
-    </section>
+    </Panel>
   );
 }

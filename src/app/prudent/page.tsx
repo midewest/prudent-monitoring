@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { Figures } from "@/components/figures";
+import { PlusIcon } from "@/components/icons";
+import { PageHeader } from "@/components/page-header";
 import { PageLoading } from "@/components/page-loading";
+import { Panel, Quiet } from "@/components/panel";
 import { OpenAlerts, TransactionTable } from "@/components/portfolio-tables";
-import { Table, Td, Th } from "@/components/table";
+import { OutstandingByTransaction, Position } from "@/components/position";
 import { Button } from "@/components/ui/button";
 import { listAlerts } from "@/lib/alerts/data";
 import { requireRole } from "@/lib/auth/access";
@@ -25,19 +27,21 @@ export default function OverviewPage() {
 async function Overview() {
   await requireRole("prudent");
   const [transactions, alerts] = await Promise.all([listTransactions(), listAlerts("open")]);
+  const empty = transactions.length === 0;
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold">Portfolio overview</h1>
-        <Button asChild><Link href="/prudent/transactions/new">New transaction</Link></Button>
+      <PageHeader title="Portfolio overview" actions={<Button asChild><Link href="/prudent/transactions/new"><PlusIcon />New transaction</Link></Button>} />
+      <div className="mt-7">
+        <Position {...portfolioTotals(transactions)}>{!empty && <OutstandingByTransaction transactions={transactions} area="/prudent" />}</Position>
       </div>
-      <div className="mt-6"><Figures {...portfolioTotals(transactions)} /></div>
-      {transactions.length === 0
-        ? <p className="mt-8 text-sm text-muted-foreground">There are no transactions yet. Create the first one to start monitoring it.</p>
+      {empty
+        ? <Quiet className="mt-8">There are no transactions yet. Create the first one to start monitoring it.</Quiet>
         : (
           <>
-            <OpenAlerts alerts={alerts} transactions={transactions} area="/prudent" />
-            <ByInvestor transactions={transactions} />
+            <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
+              <OpenAlerts alerts={alerts} transactions={transactions} area="/prudent" />
+              <ByInvestor transactions={transactions} />
+            </div>
             <TransactionTable transactions={transactions} viewer="prudent" />
           </>
         )}
@@ -51,30 +55,24 @@ function ByInvestor({ transactions }: { transactions: Transaction[] }) {
     .sort((a, b) => a.name.localeCompare(b.name));
   const largest = Math.max(...investors.map((investor) => investor.outstanding), 1);
   return (
-    <section className="mt-10">
-      <h2 className="text-lg font-semibold">Exposure by investor</h2>
-      <Table label="Exposure by investor">
-        <thead>
-          <tr><Th>Investor</Th><Th amount>Transactions</Th><Th amount>Deployed</Th><Th amount>Repaid</Th><Th amount>Outstanding</Th></tr>
-        </thead>
-        <tbody>
-          {investors.map((investor) => (
-            <tr key={investor.id}>
-              <Td>
-                <span className="font-medium">{investor.name}</span>
-                {/* How this investor's exposure compares with the largest. The amounts say the same. */}
-                <span aria-hidden className="mt-2 block h-2 w-48 overflow-hidden rounded-full bg-muted">
-                  <span className="block h-full rounded-full bg-linear-to-r from-brand to-brand-bright" style={{ width: `${(investor.outstanding / largest) * 100}%` }} />
-                </span>
-              </Td>
-              <Td amount>{investor.count}</Td>
-              <Td amount>{formatNaira(investor.deployed)}</Td>
-              <Td amount>{formatNaira(investor.repaid)}</Td>
-              <Td amount><strong className="font-semibold">{formatNaira(investor.outstanding)}</strong></Td>
-            </tr>
-          ))}
-        </tbody>
-      </Table>
-    </section>
+    <Panel title="Exposure by investor">
+      <ul className="grid gap-6">
+        {investors.map((investor) => (
+          <li key={investor.id}>
+            <div className="flex items-baseline justify-between gap-4">
+              <span className="min-w-0 truncate text-sm font-medium">{investor.name}</span>
+              <strong className="text-base font-semibold tabular-nums">{formatNaira(investor.outstanding)}</strong>
+            </div>
+            {/* How this investor's exposure compares with the largest. The amounts say the same. */}
+            <span aria-hidden className="mt-2 block h-1.5 overflow-hidden rounded-full bg-track">
+              <span className="block h-full rounded-full bg-primary" style={{ width: `${(investor.outstanding / largest) * 100}%` }} />
+            </span>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {investor.count === 1 ? "1 transaction" : `${investor.count} transactions`}. {formatNaira(investor.deployed)} deployed, {formatNaira(investor.repaid)} repaid.
+            </p>
+          </li>
+        ))}
+      </ul>
+    </Panel>
   );
 }

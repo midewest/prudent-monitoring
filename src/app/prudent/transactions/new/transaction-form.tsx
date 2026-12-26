@@ -33,28 +33,30 @@ export function TransactionForm({ id, investors, investees }: { id: string; inve
   );
 
   return (
-    <form action={action} className="mt-8 flex flex-col gap-5">
+    <form action={action} className="flex flex-col gap-6">
       <input type="hidden" name="id" value={state?.id ?? id} />
-      {field("investee", "Investee", choice("investee", investees), "The business receiving the capital.")}
-      {field("investor", "Investor", choice("investor", investors), "Whose capital is being deployed.")}
+      <div className="grid gap-6 sm:grid-cols-2">
+        {field("investee", "Investee", choice("investee", investees), "The business receiving the capital.")}
+        {field("investor", "Investor", choice("investor", investors), "Whose capital is being deployed.")}
+      </div>
       {field("commodity", "Commodity", <Input {...props("commodity")} required maxLength={60} autoComplete="off" />)}
       {field("capital", "Capital deployed (₦)",
         <Input {...props("capital")} required inputMode="decimal" autoComplete="off" onChange={(e) => setCapital(e.target.value)} />,
         amount !== null && Number(amount) > 0 ? formatNaira(Number(amount)) : "In naira.")}
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid gap-6 sm:grid-cols-2">
         {field("expected", "Expected volume (optional)", <Input {...props("expected")} inputMode="decimal" autoComplete="off" />,
           "Without this, shortfalls can't be monitored.")}
         {field("unit", "Unit", <Input {...props("unit")} required maxLength={12} autoComplete="off" />)}
       </div>
       {field("threshold", "Alert threshold (%)", <Input {...props("threshold")} required inputMode="decimal" autoComplete="off" />,
         "An alert is raised when verified procurement falls short of the expected volume by more than this.")}
-      <p className="border-t border-border pt-5 text-sm text-muted-foreground">
+      <p className="rounded-xl bg-muted p-4 text-sm">
         Check these details first. The investee, investor, commodity, amount and unit can&apos;t be changed after you create the transaction.
       </p>
       <p role="alert" className="text-sm text-destructive empty:hidden">
         {state?.message ?? (Object.keys(errors).length > 0 ? "Nothing was saved. Fix the fields marked above." : null)}
       </p>
-      <div className="flex items-center gap-5">
+      <div className="flex items-center gap-5 border-t pt-6">
         <Button type="submit" disabled={pending}>{pending ? "Creating…" : "Create transaction"}</Button>
         <TextLink href="/prudent" className="text-sm">Cancel</TextLink>
       </div>

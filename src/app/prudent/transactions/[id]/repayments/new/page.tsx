@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { FormPage } from "@/components/form-page";
 import { PageLoading } from "@/components/page-loading";
 import { ResetOnHide } from "@/components/reset-on-hide";
-import { TextLink } from "@/components/text-link";
 import { requireRole } from "@/lib/auth/access";
 import { getTransaction } from "@/lib/transactions/data";
 import { RepaymentForm } from "./repayment-form";
@@ -27,15 +27,13 @@ async function NewRepayment({ params }: Pick<Props, "params">) {
   if (!transaction) notFound();
   const { id, investee, investor, commodity, outstanding } = transaction;
   return (
-    <div className="max-w-xl">
-      <TextLink href={`/prudent/transactions/${id}`} className="text-sm">{investee.name}</TextLink>
-      <h1 className="mt-3 text-2xl font-semibold">Record a repayment</h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        Principal repaid by {investee.name} on the {commodity} transaction financed by {investor.name}.
-      </p>
+    <FormPage
+      back={{ href: `/prudent/transactions/${id}`, label: investee.name }} title="Record a repayment"
+      note={`Principal repaid by ${investee.name} on the ${commodity} transaction financed by ${investor.name}.`}
+    >
       {outstanding > 0
         ? <ResetOnHide><RepaymentForm transaction={id} investee={investee.name} id={randomUUID()} outstanding={String(outstanding)} /></ResetOnHide>
-        : <p className="mt-6 text-sm">This transaction is fully repaid, so there is nothing left to record.</p>}
-    </div>
+        : <p className="text-sm">This transaction is fully repaid, so there is nothing left to record.</p>}
+    </FormPage>
   );
 }
