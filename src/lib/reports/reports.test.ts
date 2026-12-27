@@ -96,7 +96,7 @@ describe("drafting", () => {
       const before = await db.as("postgres", "select count(*) from public.monitoring_reports");
       for (const value of bad) {
         const state = await create({ [field]: value }) as NonNullable<ReportFormState>;
-        expect(state.values).toEqual({ ...typed, [field]: value });
+        expect(state.values).toEqual({ ...typed, reason: "", [field]: value });
         expect(Object.keys(state.errors), value).toEqual([field]);
       }
       expect(await db.as("postgres", "select count(*) from public.monitoring_reports")).toEqual(before);
@@ -107,6 +107,58 @@ describe("drafting", () => {
     expect(await Promise.all([create({ id }), create({ id })])).toEqual([{ redirectedTo: `/prudent/reports/${id}` }, { redirectedTo: `/prudent/reports/${id}` }]);
     expect(await create({ id, volume: "41" })).not.toEqual({ redirectedTo: `/prudent/reports/${id}` });
     expect(await app.data.listReports(TX.alpha)).toHaveLength(3); // the seeded one and these two
+  });
+});
+
+describe("amending a published report", () => {
+  const amend = (fields: Record<string, string> = {}) => create({ amends: SEEDED_REPORT, reason: "The log was misread", ...fields });
+  const drafted = async (fields: Record<string, string> = {}) => { const id = randomUUID(); expect(await amend({ id, ...fields })).toEqual({ redirectedTo: `/prudent/reports/${id}` }); return id; };
+
+  it("saves a draft that names the report and why, and links the two once it is published", async () => {
+    await signIn("prudent");
+    const id = await drafted({ volume: "92" });
+    expect(await open(id)).toMatchObject({ status: "draft", amendsId: SEEDED_REPORT, amendmentReason: "The log was misread", reportedVolume: 92 });
+    expect(await as("investorA", () => app.data.listReports(TX.alpha))).toMatchObject([{ id: SEEDED_REPORT }]);
+    await signIn("prudent");
+    expect([await verify(id), await publish(id)]).toEqual([null, null]);
+    for (const who of ["investorA", "alpha"] as const) {
+      const { correctedBy } = (await import("./amendments")).amendmentsOf({ id: SEEDED_REPORT, amendsId: null }, await as(who, () => app.data.listReports(TX.alpha)));
+      expect(correctedBy, who).toMatchObject({ id, amendmentReason: "The log was misread" });
+    }
+    expect(await app.transactions.getTransaction(TX.alpha)).toMatchObject({ verifiedVolume: 92, verifiedReportId: id });
+  });
+  it("needs a reason, and a volume if the original stated one, when drafted and when edited", async () => {
+    await signIn("prudent");
+    for (const [field, value] of [["reason", " "], ["volume", ""]]) expect(Object.keys((await amend({ [field]: value }) as NonNullable<ReportFormState>).errors), field).toEqual([field]);
+    const id = await drafted(), edit = async (fields: Record<string, string>) => orRedirect(app.actions.updateReport(null, form({ id, version: (await open(id)).version, ...typed, reason: "Clearer", ...fields })));
+    for (const [field, value] of [["reason", ""], ["volume", ""]]) expect(await edit({ [field]: value }), field).toMatchObject({ errors: { [field]: expect.any(String) } });
+    expect(await edit({ volume: "91" })).toEqual({ redirectedTo: `/prudent/reports/${id}` });
+    expect(await open(id)).toMatchObject({ amendmentReason: "Clearer", reportedVolume: 91, amendsId: SEEDED_REPORT });
+  });
+  it("happens once: a second attempt is told where to look, and a double click saves one", async () => {
+    await signIn("prudent");
+    const id = randomUUID();
+    expect(await Promise.all([amend({ id }), amend({ id })])).toEqual(Array(2).fill({ redirectedTo: `/prudent/reports/${id}` }));
+    expect(await amend()).toMatchObject({ message: expect.stringContaining("already started an amendment") });
+    expect(await app.data.listReports(TX.alpha)).toHaveLength(2);
+  });
+  it("is refused for a draft, a report on another transaction, or one that isn't there", async () => {
+    const waiting = await draft();
+    for (const fields of [{ amends: waiting }, { amends: randomUUID() }, { amends: "x" }, { transaction: TX.horizon }] as Record<string, string>[]) {
+      expect(await amend(fields), JSON.stringify(fields)).toMatchObject({ message: expect.stringContaining("isn't a published report on this transaction") });
+    }
+    expect(await app.data.listReports(TX.alpha)).toHaveLength(2);
+  });
+  it("says why it can't be published if its volume was taken out behind the form's back", async () => {
+    await signIn("prudent");
+    const id = await drafted();
+    await db.as("prudent", "update public.monitoring_reports set reported_volume = null where id = $1", [id]);
+    await verify(id);
+    expect(await publish(id)).toMatchObject({ message: expect.stringContaining("The report this amends stated a volume") });
+    expect(await open(id)).toMatchObject({ status: "verified" });
+  });
+  it("is Prudent's alone to start", async () => {
+    for (const who of ["investorA", "alpha"] as const) expect(await as(who, () => amend()), who).toEqual({ redirectedTo: expect.stringMatching(/^\/invest/) });
   });
 });
 
@@ -169,8 +221,7 @@ describe("the line between a draft and a verified figure", () => {
     const after = await seenBy("investorA");
     expect(after.transaction).toMatchObject({ verifiedVolume: 40, verifiedReportId: id, procurement: { status: "breach", shortfallPct: 60 } });
     expect(after.reports.map((r) => r.id)).toEqual([id, SEEDED_REPORT]);
-    // The investee sees the same, except who their investor is.
-    expect(await seenBy("alpha")).toEqual({ ...after, transaction: { ...after.transaction, investor: { id: ORGS.investorA, name: "Not shown" } } });
+    expect(await seenBy("alpha")).toEqual(after);
     expect(await seenBy("investorB")).toEqual({ transaction: null, reports: [] });
   });
   it("cannot be crossed without verification", async () => {

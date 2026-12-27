@@ -13,17 +13,19 @@ const signature = (by: z.output<typeof person>, at: string | null) => at && { by
 const listed = z
   .object({
     id: z.string(), transaction_id: z.string(), status, summary: z.string().nullable(), reported_volume: z.number().nullable(),
-    created_at: z.string(), published_at: z.string().nullable(),
+    created_at: z.string(), published_at: z.string().nullable(), amends_id: z.string().nullable(), amendment_reason: z.string().nullable(),
   })
   .transform((row) => ({
     id: row.id, transactionId: row.transaction_id, status: row.status, summary: row.summary,
+    /** The published report this one corrects, if it is an amendment, and why. */
+    amendsId: row.amends_id, amendmentReason: row.amendment_reason,
     /** What was reported. It counts as verified only once the report is published. */
     reportedVolume: row.reported_volume,
     createdAt: row.created_at, publishedAt: row.published_at,
   }));
 export type ListedReport = z.output<typeof listed>;
 
-const LISTED = "id, transaction_id, status, summary, reported_volume, created_at, published_at";
+const LISTED = "id, transaction_id, status, summary, reported_volume, created_at, published_at, amends_id, amendment_reason";
 
 /** The reports published most recently on any transaction the signed-in user may see. */
 export async function latestReports(count: number): Promise<ListedReport[]> {
@@ -57,12 +59,14 @@ const report = z
     id: z.string(), transaction_id: z.string(), status,
     summary: z.string().nullable(), findings: z.string().nullable(), reported_volume: z.number().nullable(),
     created_at: z.string(), verified_at: z.string().nullable(), published_at: z.string().nullable(), updated_at: z.string(),
+    amends_id: z.string().nullable(), amendment_reason: z.string().nullable(),
     author: person, verifier: person, publisher: person,
     evidence_files: z.array(z.object({ id: z.string(), file_name: z.string(), created_at: z.string() })),
   })
   .transform((row) => ({
     id: row.id, transactionId: row.transaction_id, status: row.status,
     summary: row.summary, findings: row.findings, reportedVolume: row.reported_volume,
+    amendsId: row.amends_id, amendmentReason: row.amendment_reason,
     /** Changes whenever the report or its evidence does. Kept as text: a Date would drop microseconds. */
     version: row.updated_at,
     created: { by: row.author?.full_name ?? null, at: row.created_at },
@@ -81,7 +85,7 @@ export async function getReport(id: string): Promise<Report | null> {
   const { data, error } = await supabase
     .from("monitoring_reports")
     .select(`
-      id, transaction_id, status, summary, findings, reported_volume, created_at, verified_at, published_at, updated_at,
+      id, transaction_id, status, summary, findings, reported_volume, created_at, verified_at, published_at, updated_at, amends_id, amendment_reason,
       author:profiles!monitoring_reports_created_by_fkey(full_name),
       verifier:profiles!monitoring_reports_verified_by_fkey(full_name),
       publisher:profiles!monitoring_reports_published_by_fkey(full_name),

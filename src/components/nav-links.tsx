@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AuditIcon, MarketIcon, PortfolioIcon } from "@/components/icons";
+import { AuditIcon, InvesteesIcon, MarketIcon, PortfolioIcon } from "@/components/icons";
 
-const ICONS = { portfolio: PortfolioIcon, market: MarketIcon, audit: AuditIcon };
+const ICONS = { portfolio: PortfolioIcon, investees: InvesteesIcon, market: MarketIcon, audit: AuditIcon };
 export type NavLink = { href: string; label: string; icon: keyof typeof ICONS };
 
 const Links = ({ links, path }: { links: NavLink[]; path?: string }) => {

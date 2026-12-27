@@ -106,7 +106,7 @@ describe.each(MODES)("repayments ($mode)", ({ autoExpose }) => {
     });
     it("keeps every recorded repayment as it was", async () => {
       for (const sql of ["update public.repayments set amount = 1", "delete from public.repayments", `delete from public.transactions where id = '${TX.meridian}'`]) {
-        await expect(db.as("postgres", sql), sql).rejects.toThrow(/cannot be changed or deleted/);
+        await expect(db.as("postgres", sql), sql).rejects.toThrow(/cannot be (changed or )?deleted/);
       }
     });
   });

@@ -132,7 +132,7 @@ describe.each(MODES)("market prices ($mode)", ({ autoExpose }) => {
     it("keeps the old figure beside a revised one, and records both", async () => {
       await record([sesame()]);
       const result = await record([sesame({ trade_value: 1_500_000 })], { published: JANUARY });
-      expect(result.saved).toEqual([{ commodity: "Sesame", series: SERIES, month: "2026-10", price: 1247.1741, previous: 1168.1324 }]);
+      expect(result.saved).toEqual([{ commodity: "Sesame", currency: "EUR", series: SERIES, month: "2026-10", price: 1247.1741, previous: 1168.1324 }]);
       expect((await saved()).map((row) => row.price)).toEqual(["1168.1324", "1247.1741"]);
       expect((await audit())[1].metadata).toMatchObject({ saved: result.saved });
     });
@@ -314,7 +314,7 @@ describe.each(MODES)("market prices ($mode)", ({ autoExpose }) => {
     });
   });
 
-  it("changes nothing else: exposure, repayments, alerts, reports and transactions are as they were", async () => {
+  it("changes nothing else without exchange rates: exposure, repayments, alerts, reports and transactions are as they were", async () => {
     const TABLES = ["organizations", "profiles", "transactions", "monitoring_reports", "repayments", "risk_alerts", "recommendations", "evidence_files"];
     const everything = async () => {
       const rows: unknown[] = await db.as("postgres", "select id, public.outstanding_principal(t) from public.transactions t order by id");
@@ -330,6 +330,6 @@ describe.each(MODES)("market prices ($mode)", ({ autoExpose }) => {
     await withdraw(id, false);
     expect(await everything()).toEqual(before);
     const uses = await db.as("postgres", `select p.proname from pg_proc p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.prosrc like '%commodity_prices%' order by 1`);
-    expect(uses.map((row) => row.proname)).toEqual(["record_price_update", "review_price", "set_price_withdrawn"]);
+    expect(uses.map((row) => row.proname)).toEqual(["record_exchange_rates", "record_price_update", "reference_in_naira", "review_price", "set_price_withdrawn"]);
   });
 });

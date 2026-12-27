@@ -2,11 +2,12 @@ import "next/dist/server/node-environment-baseline";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TestDb, TX, USERS } from "../../../supabase/tests/harness";
+import { marketFor } from "./deal";
 import { databaseUsers, dataApi, SERVICE_KEY } from "@/test/data-api";
 import { startFakeSupabase } from "@/test/fake-supabase";
 import { markup, words } from "@/test/render";
 
-/** The app's real actions and pages, with the real Supabase clients, over the project's real SQL. Only Eurostat is replaced. */
+/** The app's real actions and pages, with the real Supabase clients, over the project's real SQL. Only the three sources are replaced. */
 const jar = vi.hoisted(() => new Map<string, string>());
 vi.mock("next/headers", () => ({ cookies: async () => ({
   getAll: () => [...jar].map(([name, value]) => ({ name, value })),
@@ -21,6 +22,10 @@ vi.mock("next/navigation", async (original) => ({
 }));
 
 const REAL = readFileSync("src/test/fixtures/eurostat-2026-12-16.json", "utf8");
+const IMF = readFileSync("src/test/fixtures/imf-2026-12-11.xml", "utf8");
+const RATES = { NGN: readFileSync("src/test/fixtures/inforeuro-ngn-2026-12.json", "utf8"), USD: readFileSync("src/test/fixtures/inforeuro-usd-2026-12.json", "utf8") };
+/** What the other two sources add to an answer, the first time and after that. */
+const OTHERS_NEW = " IMF: 35 figures saved. Exchange rates: 72 monthly rates saved.", OTHERS_SAME = " IMF: already up to date. Exchange rates: already up to date.";
 /** The published value and weight of sesame in October 2026, as they appear in the answer. */
 const OCTOBER = "1404935";
 const revised = (value: number, updated = "2027-01-18T11:00:00+0100") => REAL.replace(`:${OCTOBER},`, `:${value},`).replace("2026-12-16T11:00:00+0100", updated);
@@ -32,8 +37,10 @@ let app: {
   describe: typeof import("../audit/describe").describe; party: typeof import("@/components/party/transaction"); panel: typeof import("@/components/market-reference");
   page: { Prices: () => Promise<React.ReactElement> };
 };
-/** What Eurostat answers next, and how often it was asked. */
-let eurostat: { answer: () => Response | Promise<Response>; asked: string[] };
+type Reply = () => Response | Promise<Response>;
+/** What each source answers next, and everything that was asked. */
+let eurostat: { answer: Reply }, imf: { answer: Reply }, rates: { answer: Reply | null };
+let asked: string[];
 const network = globalThis.fetch;
 const logged: string[] = [];
 
@@ -45,9 +52,12 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith(supabase.url)) return network(input, init);
-    if (new URL(url).host !== "ec.europa.eu") throw new Error(`Unexpected request to ${url}`);
-    eurostat.asked.push(url);
-    return Promise.resolve(eurostat.answer());
+    asked.push(url);
+    if (url.startsWith("https://ec.europa.eu/eurostat/")) return Promise.resolve(eurostat.answer());
+    if (url.startsWith("https://api.imf.org/")) return Promise.resolve(imf.answer());
+    const currency = url.match(/^https:\/\/ec\.europa\.eu\/budg\/inforeuro\/api\/public\/currencies\/(NGN|USD)\?lang=EN$/)?.[1] as keyof typeof RATES | undefined;
+    if (!currency) throw new Error(`Unexpected request to ${url}`);
+    return Promise.resolve(rates.answer ? rates.answer() : new Response(RATES[currency]));
   });
   const page = await import("@/app/prudent/prices/page");
   // The page is a shell around one async part, as every page here is.
@@ -61,7 +71,7 @@ afterAll(async () => { vi.unstubAllGlobals(); await supabase.close(); await db.c
 beforeEach(async () => {
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", SERVICE_KEY);
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T12:00:00Z") });
-  eurostat = { answer: () => new Response(REAL), asked: [] };
+  [eurostat, imf, rates, asked] = [{ answer: () => new Response(REAL) }, { answer: () => new Response(IMF) }, { answer: null }, []];
   logged.length = 0;
   for (const level of ["log", "info", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation((...args) => { logged.push(args.map(String).join(" ")); });
   await db.begin();
@@ -80,9 +90,11 @@ async function signIn(name: Person) {
   expect(jar.size).toBeGreaterThan(0);
 }
 const text = async (page: Promise<React.ReactElement>) => (await words(page)).replace(/ ([.,])/g, "$1");
-const panel = (commodity: string) => text(app.panel.MarketReferencePanel({ commodity }));
-const stored = () => db.as<{ commodity: string; price: string; m: string }>("postgres", "select commodity, price, to_char(observed_at at time zone 'UTC', 'YYYY-MM') m from public.commodity_prices where not is_simulated order by observed_at desc, published_at desc, series_code");
-const attempts = () => db.as<{ actor_id: string; actor_role: string; action: string; metadata: Record<string, unknown> }>("prudent", "select actor_id, actor_role, action, metadata from public.audit_log where entity_type = 'commodity_prices' order by created_at, id");
+const panel = async (commodity: string) => text(app.panel.MarketReferencePanel({ commodity, market: marketFor(await app.data.getMarkets([commodity]), commodity) }));
+/** Eurostat's figures and attempts. The other sources have tests of their own below. */
+const stored = () => db.as<{ commodity: string; price: string; m: string }>("postgres", "select commodity, price, to_char(observed_at at time zone 'UTC', 'YYYY-MM') m from public.commodity_prices where series_code like 'DS-%' order by observed_at desc, published_at desc, series_code");
+const attempts = () => db.as<{ actor_id: string; actor_role: string; action: string; metadata: Record<string, unknown> }>("prudent", "select actor_id, actor_role, action, metadata from public.audit_log where entity_type = 'commodity_prices' and coalesce(metadata ->> 'source', 'Eurostat') like 'Eurostat%' order by created_at, id");
+const everyAttempt = () => db.as<{ action: string; metadata: Record<string, unknown> }>("prudent", "select action, metadata from public.audit_log where entity_type = 'commodity_prices' order by created_at, id");
 /** The database's clock follows the one set here, so time has to pass between one action and the next. */
 const later = () => { vi.setSystemTime(Date.now() + 1_000); };
 const update = () => { later(); return app.prices.updatePrices(); };
@@ -102,36 +114,37 @@ const withdraw = (id: string, to = "withdrawn", { reason = "Being checked with t
 
 describe("an update", () => {
   it("saves Eurostat's figures and records who asked", async () => {
-    expect(await update()).toEqual({ tone: "done", message: "102 figures saved. 5 flagged as an unusual change." });
+    expect(await update()).toEqual({ tone: "done", message: `Eurostat: 102 figures saved. 5 flagged as an unusual change.${OTHERS_NEW}` });
     expect((await stored()).slice(0, 3).map((row) => [row.commodity, row.price, row.m]).toSorted()).toEqual([
       ["Lithium", "16540.0393", "2026-10"], ["Sesame", "1168.1324", "2026-10"], ["Soybeans", "476.3534", "2026-10"],
     ]);
     expect(await attempts()).toMatchObject([{ actor_id: USERS.prudent, actor_role: "authenticated", action: "commodity_prices.updated", metadata: { executed_as: "service_role" } }]);
-    expect((await app.audit.listAudit({ kind: "commodity_prices" })).entries.map((entry) => `${entry.actor}: ${app.describe(entry).title}`)).toEqual(["Prudence Staff: Market references updated"]);
+    expect((await app.audit.listAudit({ kind: "commodity_prices" })).entries.map((entry) => `${entry.actor}: ${app.describe(entry).title}`).toSorted()).toEqual(["Market references updated", "Market references updated", "Exchange rates updated"].map((title) => `Prudence Staff: ${title}`).toSorted());
   });
-  it("sends nothing it was given: the server makes the one fixed request", async () => {
+  it("sends nothing it was given: the server makes the same fixed requests", async () => {
     const act = app.prices.updatePrices as unknown as (...args: unknown[]) => ReturnType<typeof app.prices.updatePrices>;
     const form = new FormData();
     form.set("price", "1"); form.set("url", "https://example.test/");
     await act(null, form);
-    expect(eurostat.asked).toEqual([(await import("./eurostat")).REQUEST_URL]);
+    const { CURRENCIES, ratesUrl } = await import("./rates");
+    expect(asked.toSorted()).toEqual([...CURRENCIES.map(ratesUrl), (await import("./eurostat")).REQUEST_URL, (await import("./imf")).IMF_URL].toSorted());
     expect((await stored()).some((row) => Number(row.price) === 1)).toBe(false);
   });
   it("adds nothing the second time", async () => {
     await update();
-    expect(await update()).toEqual({ tone: "done", message: "Already up to date with Eurostat." });
+    expect(await update()).toEqual({ tone: "done", message: `Eurostat: already up to date.${OTHERS_SAME}` });
     expect(await stored()).toHaveLength(102);
     expect(await attempts()).toHaveLength(2);
   });
   it("keeps a revised figure beside the old one, and shows the new one", async () => {
     await update();
     eurostat.answer = () => new Response(revised(1_500_000));
-    expect(await update()).toEqual({ tone: "done", message: "1 figure saved." });
+    expect(await update()).toEqual({ tone: "done", message: `Eurostat: 1 figure saved.${OTHERS_SAME}` });
     expect((await stored()).filter((row) => row.commodity === "Sesame" && row.m === "2026-10").map((row) => row.price)).toEqual(["1247.1741", "1168.1324"]);
     expect(await panel("Sesame")).toContain("€1,247.17 per tonne");
     const page = await text(app.page.Prices());
     expect(page).toContain("Sesame, October 2026, revised: €1,168.13 per tonne changed to €1,247.17 per tonne");
-    expect(page).toContain("Revisions by Eurostat since then: 1. The earlier versions are kept.");
+    expect(page).toContain("Revisions by the sources since then: 1. The earlier versions are kept.");
   });
 });
 
@@ -147,7 +160,7 @@ describe("a failed update", () => {
     eurostat.answer = answer;
     const state = await update();
     expect(state).toMatchObject({ tone: "problem", message: expect.stringContaining(reason) });
-    expect(state?.message).toContain("Nothing was changed");
+    expect(state?.message).toContain("No Eurostat figure was changed.");
     expect(await stored()).toEqual(before);
     expect((await attempts())[1]).toMatchObject({ actor_id: USERS.prudent, action: "commodity_prices.update_failed", metadata: { failure, problems: [{ problem: expect.stringContaining(reason) }] } });
     const page = await text(app.page.Prices());
@@ -155,7 +168,7 @@ describe("a failed update", () => {
     expect(page).toContain("€1,168.13 per tonne"); // still the saved one
   }, 15_000);
   it("on a first try, leaves the references empty and never falls back to the simulated price", async () => {
-    eurostat.answer = () => new Response("{}", { status: 404 });
+    eurostat.answer = imf.answer = () => new Response("{}", { status: 404 });
     await update();
     for (const commodity of ["Soybeans", "Sesame", "Lithium"]) {
       const said = await panel(commodity);
@@ -165,13 +178,13 @@ describe("a failed update", () => {
   });
   it("saves the good figures when one commodity is missing, and names the other", async () => {
     eurostat.answer = () => new Response(REAL.replace("Lithium carbonates", "Lithium ores"));
-    expect(await update()).toEqual({ tone: "problem", message: "68 figures saved. Some figures couldn't be used: Lithium. The history below says why." });
+    expect(await update()).toEqual({ tone: "problem", message: `Eurostat: 68 figures saved. Some figures couldn't be used: Lithium. The history below says why.${OTHERS_NEW}` });
     expect(await panel("Lithium")).toContain("No figure is available yet.");
     expect(await text(app.page.Prices())).toContain("Lithium wasn't in the answer under the name we expect");
   });
   it("is recorded even when it's the database that refuses the figures", async () => {
     eurostat.answer = () => new Response(REAL.replace("12027.19", "0.0001"));
-    expect(await update()).toMatchObject({ tone: "problem", message: expect.stringContaining("nothing was changed") });
+    expect(await update()).toMatchObject({ tone: "problem", message: expect.stringContaining("We couldn't save this update from Eurostat, so none of its figures were changed.") });
     expect(await stored()).toEqual([]);
     expect(await attempts()).toMatchObject([{ action: "commodity_prices.update_failed", metadata: { failure: "invalid", problems: [{ problem: "The database refused the figures." }] } }]);
   });
@@ -183,7 +196,7 @@ describe("the service-role key", () => {
   it("is needed to update, and its absence is explained without asking Eurostat", async () => {
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
     expect(await update()).toEqual({ tone: "problem", message: "Updates aren't set up on this server, so nothing was changed." });
-    expect(eurostat.asked).toEqual([]);
+    expect(asked).toEqual([]);
     expect(await panel("Sesame")).toContain("No figure is available yet."); // reading needs only the person's own session
   });
   it("is never in an answer, a page, the audit log or the server's log", async () => {
@@ -212,13 +225,13 @@ describe("the service-role key", () => {
     expect(state).toEqual({ tone: "problem", message: "The database refused this server's access, so nothing was changed. Trying again won't help: the service-role key saved on the server needs correcting." });
     expect(logged).toEqual([`Price change refused: status 403, code 42501, key: ${kind}`]);
     expect(await everythingSaid(state)).not.toContain("never-shown");
-    expect(await attempts()).toEqual([]);
+    expect(await everyAttempt()).toEqual([]);
   });
   it("is used for the price functions and nothing else", async () => {
     supabase.state.calls.length = 0;
     await update();
     const signedIn = ["GET /auth/v1/user", expect.stringMatching(/^GET \/rest\/v1\/profiles/)];
-    expect(supabase.state.calls).toEqual([...signedIn, "POST /rest/v1/rpc/record_price_update"]);
+    expect(supabase.state.calls).toEqual([...signedIn, "POST /rest/v1/rpc/record_exchange_rates", "POST /rest/v1/rpc/record_price_update", "POST /rest/v1/rpc/record_price_update"]);
     const [{ id }] = (await app.data.listPrices()).withdrawable;
     supabase.state.calls.length = 0;
     expect(await withdraw(id)).toMatchObject({ done: expect.any(String) });
@@ -233,18 +246,19 @@ describe("who may update and review", () => {
     await expect(decide(USERS.prudent, "accepted")).rejects.toMatchObject({ to: expect.stringMatching(/^\/invest/) });
     for (const to of ["withdrawn", "reinstated"]) await expect(withdraw(USERS.prudent, to)).rejects.toMatchObject({ to: expect.stringMatching(/^\/invest/) });
     await expect(app.page.Prices()).rejects.toMatchObject({ to: expect.stringMatching(/^\/invest/) });
-    expect([eurostat.asked, await stored(), await attempts()]).toEqual([[], [], []]);
+    expect([asked, await stored(), await attempts()]).toEqual([[], [], []]);
   });
   it("someone signed out is sent to the login page", async () => {
     jar.clear();
     await expect(update()).rejects.toMatchObject({ to: "/login" });
-    expect(eurostat.asked).toEqual([]);
+    expect(asked).toEqual([]);
   });
 });
 
 describe("what each person sees", () => {
   const LABELS = {
     Sesame: "Nigerian-origin sesame: EU import unit value, not a Nigerian domestic market price.",
+    "Soybeans ": "Soybeans: world market price, from the nearest Chicago futures contract. Not a Nigerian price.",
     Soybeans: "Soybeans: unit value of EU imports from all countries outside the EU, not a Nigerian-origin price.",
     Lithium: "Warning. Not comparable with lithium ore or spodumene.",
   };
@@ -255,7 +269,7 @@ describe("what each person sees", () => {
       for (const [commodity, label] of Object.entries(LABELS)) {
         const said = await panel(commodity);
         for (const expected of [label, "per tonne", "Month covered October 2026", "Current. This is a monthly figure, not a live price.", "Published 16 Dec 2026", "Series DS-045409:M.EU27_2020.",
-          "Eurostat, dataset DS-045409", "It isn't a valuation, and isn't used in exposure, repayments or risk alerts."]) expect(said, `${who}, ${commodity}`).toContain(expected);
+          "Eurostat, dataset DS-045409", commodity === "Lithium" ? "It isn't a valuation, and isn't used in exposure, repayments or risk alerts." : "It's used to estimate profit and to raise price alerts, and never changes exposure or repayments."]) expect(said, `${who}, ${commodity}`).toContain(expected);
         expect(said).not.toMatch(/simulated|560/i);
       }
     }
@@ -271,7 +285,7 @@ describe("what each person sees", () => {
       const page = await text(app.party.PartyTransaction({ role, id: TX.alpha }));
       expect(page, who).toContain("€1,168.13 per tonne");
       expect(page, who).toContain(LABELS.Sesame);
-      expect(page, who).not.toMatch(/Prudence Staff|Update from Eurostat|error 500|Accept|Simulated|Lithium/);
+      expect(page, who).not.toMatch(/Prudence Staff|Update market data|error 500|Accept|Simulated|Lithium/);
     }
   }, 15_000);
   it("has nothing to say about a commodity without a reference", async () => {
@@ -304,11 +318,11 @@ describe("a flagged figure", () => {
     const { toReview } = await app.data.listPrices();
     expect(toReview.map((f) => f.month)).toEqual(["2026-09", "2026-04", "2025-11", "2025-05", "2025-04"]);
     expect(toReview.at(-1)).toMatchObject({ change: expect.closeTo(91.8, 1), unusual: true, implausible: false, shown: true, decision: null });
-    expect(await text(app.page.Prices())).toMatch(/Lithium, April 2025: €[\d,.]+ per tonne Unusual change: up 91\.8% on the previous figure\. Investors and investees can see it\./);
+    expect(await text(app.page.Prices())).toMatch(/Lithium carbonate, April 2025: €[\d,.]+ per tonne Unusual change: up 91\.8% on the previous figure\. Investors and investees can see it\./);
   });
   it("one outside the range is held: kept for Prudent, and the last good month shown to everyone", async () => {
     eurostat.answer = () => new Response(revised(140_493_500, "2026-12-16T11:00:00+0100"));
-    expect(await update()).toMatchObject({ message: "102 figures saved. 1 held for review. 6 flagged as an unusual change." });
+    expect(await update()).toMatchObject({ message: `Eurostat: 102 figures saved. 1 held for review. 6 flagged as an unusual change.${OTHERS_NEW}` });
     const [held] = (await app.data.listPrices()).toReview;
     expect(held).toMatchObject({ month: "2026-10", price: 116_813.2373, implausible: true, unusual: true, shown: false });
     const page = await text(app.page.Prices());
@@ -340,7 +354,7 @@ describe("a flagged figure", () => {
 });
 
 describe("a withdrawn figure", () => {
-  const onDisplay = async (commodity = "Sesame") => (await app.data.listPrices()).withdrawable.find((f) => app.data.commodityOf(f.series) === commodity)!;
+  const onDisplay = async (commodity = "Sesame") => (await app.data.listPrices()).withdrawable.find((f) => app.data.nameOfSeries(f.series) === commodity)!;
   const everyone = async (check: (said: string, who: string) => void) => {
     for (const [who, role] of [["investorA", "investor"], ["alpha", "investee"]] as const) {
       await signIn(who);
@@ -375,14 +389,14 @@ describe("a withdrawn figure", () => {
     await withdraw(id);
     for (const answer of [REAL, REAL, REAL.replace("2026-12-16T11:00:00+0100", "2027-01-18T11:00:00+0100")]) {
       eurostat.answer = () => new Response(answer);
-      expect(await update()).toEqual({ tone: "done", message: "Already up to date with Eurostat." });
+      expect(await update()).toEqual({ tone: "done", message: `Eurostat: already up to date.${OTHERS_SAME}` });
       expect(await panel("Sesame")).toContain("Month covered September 2026");
     }
     eurostat.answer = () => new Response(revised(1_500_000));
     await update();
     expect(await panel("Sesame")).toMatch(/€1,247\.17 per tonne.*Month covered October 2026.*Published 18 Jan 2027/);
     eurostat.answer = () => new Response(revised(1_404_935, "2027-02-16T11:00:00+0100"));
-    expect(await update()).toEqual({ tone: "done", message: "1 figure saved. 1 kept off display, because someone withdrew or rejected the same figure before." });
+    expect(await update()).toEqual({ tone: "done", message: `Eurostat: 1 figure saved. 1 kept off display, because someone withdrew or rejected the same figure before.${OTHERS_SAME}` });
     expect(await panel("Sesame")).toContain("€1,247.17 per tonne");
     const page = await text(app.page.Prices());
     expect(page).toContain("Sesame, October 2026, kept off display: €1,168.13 per tonne, the same figure as one withdrawn or rejected before");
@@ -404,7 +418,7 @@ describe("a withdrawn figure", () => {
     const release = (value: number, month: string) => { eurostat.answer = () => new Response(revised(value, `${month}T11:00:00+0100`)); return update(); };
     const sesame = async () => {
       const { toReview, reviewed, withdrawn, withdrawable } = await app.data.listPrices();
-      const [review, done, off, offered] = [toReview, reviewed, withdrawn, withdrawable].map((list) => list.filter((f) => f.month === "2026-10" && app.data.commodityOf(f.series) === "Sesame"));
+      const [review, done, off, offered] = [toReview, reviewed, withdrawn, withdrawable].map((list) => list.filter((f) => f.month === "2026-10" && app.data.nameOfSeries(f.series) === "Sesame"));
       return { review, done, off, offered };
     };
     await release(2_100_000, "2026-12-16"); // up by more than 30%, so flagged
@@ -434,9 +448,9 @@ describe("a withdrawn figure", () => {
   it("must be real, unflagged and still on display; flagged figures aren't offered", async () => {
     await update();
     const { withdrawable, toReview } = await app.data.listPrices();
-    expect([withdrawable.length, toReview.length]).toEqual([97, 5]);
+    expect([withdrawable.length, toReview.length]).toEqual([97 + 35, 5]);
     expect(withdrawable.filter((f) => f.unusual || f.implausible)).toEqual([]);
-    const before = await stored(), [{ id }] = withdrawable;
+    const before = await stored(), { id } = await onDisplay();
     expect(await withdraw(toReview[0].id)).toMatchObject({ message: expect.stringContaining("couldn't confirm") });
     for (const [bad, to] of [["", "withdrawn"], ["x", "withdrawn"], [id, "rejected"], [id, ""]]) expect(await withdraw(bad, to)).toMatchObject({ message: expect.stringContaining("Reload the page") });
     expect(await withdraw(id, "withdrawn", { reason: "  " })).toEqual({ id, reason: "", error: "Enter a reason of up to 500 characters." });
@@ -456,5 +470,93 @@ describe("a withdrawn figure", () => {
       expect(JSON.stringify([state, logged, await attempts()])).not.toContain("never-shown");
     }
     expect(await onDisplay()).toMatchObject({ id });
+  });
+});
+
+describe("the other two sources", () => {
+  const imfFigures = () => db.as<{ p: number }>("postgres", "select price::float8 p from public.commodity_prices where series_code like 'IMF%' order by observed_at desc, published_at desc");
+  const count = async (table: string) => (await db.as<{ n: number }>("postgres", `select count(*)::int n from public.${table}`))[0].n;
+
+  it("shows both prices for soybeans, the world price first, with what each is and isn't", async () => {
+    await update();
+    const said = await panel("Soybeans");
+    expect(said).toMatch(/^ ?Market reference US\$445\.17 per tonne About ₦6\d\d,\d{3} at that month's official rate Soybeans: world market price/);
+    expect(said).toContain("International Monetary Fund, Primary Commodity Prices");
+    expect(said).toContain("Series IMF.RES,PCPS:G001.PSOYB.USD.M");
+    expect(said).toContain("Also from Eurostat: €476.35 per tonne, October 2026");
+    const page = await text(app.page.Prices());
+    for (const expected of ["Soybeans, IMF", "Soybeans, Eurostat", "US$445.17", "Exchange rates Official monthly rates", "₦1,493.60 to €1", "₦1,363.15 to US$1"]) expect(page).toContain(expected);
+  });
+  it.each<[string, () => void, RegExp]>([
+    ["the IMF", () => { imf.answer = () => new Response("", { status: 503 }); }, /^Eurostat: 102 figures.* The IMF answered with error 503\. No IMF figure was changed\. Exchange rates: 72 monthly rates saved\.$/],
+    ["the rates", () => { rates.answer = () => new Response("<html>"); }, /^Eurostat: 102 figures.* IMF: 35 figures saved\. The answer wasn't readable data\. No exchange rate was changed\.$/],
+  ])("if %s can't be used, the rest are still saved, and the page says which failed", async (_, fail, message) => {
+    fail();
+    expect(await update()).toMatchObject({ tone: "problem", message: expect.stringMatching(message) });
+    expect(await stored()).toHaveLength(102);
+    expect((await everyAttempt()).map((entry) => entry.action.split("_").at(-1)).toSorted()).toEqual(["failed", "updated", "updated"].toSorted().map((x) => (x === "updated" ? expect.stringContaining("updated") : x)));
+    expect(await text(app.page.Prices())).toMatch(/Last update: .*Last update (failed|rejected): .*from (International Monetary Fund, Primary Commodity Prices|European Commission, InforEuro monthly rates)\./);
+  }, 15_000);
+  it("adds nothing the second time, and keeps a revised world price beside the old one", async () => {
+    await update();
+    await update();
+    expect([(await imfFigures()).length, await count("exchange_rates")]).toEqual([35, 72]);
+    imf.answer = () => new Response(IMF.replace(/OBS_VALUE="445\.17\d*"/, 'OBS_VALUE="450.5"').replaceAll("2026-12-11T", "2027-01-12T"));
+    expect((await update())?.message).toContain("IMF: 1 figure saved.");
+    expect((await imfFigures()).slice(0, 2).map(({ p }) => p)).toEqual([450.5, expect.closeTo(445.17, 1)]);
+    expect(await text(app.page.Prices())).toMatch(/Soybeans, November 2026, revised: US\$445\.17 per tonne changed to US\$450\.50 per tonne/);
+  });
+
+  it("raises a price alert on Alpha's sesame for everyone in the deal, and the page explains it", async () => {
+    await update();
+    for (const [who, role] of [["investorA", "investor"], ["alpha", "investee"]] as const) {
+      await signIn(who);
+      const page = await text(app.party.PartyTransaction({ role, id: TX.alpha }));
+      expect(page, who).toContain("Risk alerts 2 open");
+      expect(page, who).toMatch(/Market price fall The reference price of sesame went from 2,006,395 naira per tonne in September 2026, when this deal was priced, to 1,785,082 in October 2026: a fall of 11\.03%/);
+      expect(page, who).toContain("It doesn't mean any goods were sold for less, and it doesn't change outstanding exposure.");
+    }
+  });
+  it("credits the alert to the market update in the deal's history, not to a person", async () => {
+    await update();
+    const { entries } = await (await import("../audit/data")).listAudit({ transactionId: TX.alpha });
+    expect(entries.find((entry) => entry.action.startsWith("risk_alerts.") && entry.metadata.kind === "price_fall")?.actor).toBe("Market update");
+  });
+  it("compares the agreed prices with the market, and estimates the result on the verified goods at both", async () => {
+    await update();
+    await signIn("investorA");
+    const page = await text(app.party.PartyTransaction({ role: "investor", id: TX.alpha }));
+    // 80 tonnes, bought at 940,000 with 60,000 of other costs: 80,000,000. Sold at 1,350,000: 108,000,000.
+    for (const expected of ["Agreed purchase price ₦940,000", "Projected selling price ₦1,350,000 24.4% below the reference price", "Reference price, October 2026 ₦1,785,08",
+      "Estimated result on the verified 80 MT", "At the projected selling price ₦28,000,000 profit Sales ₦108,000,000 Goods and other costs ₦80,000,000 Margin on sales 25.9%", "At the reference price ₦62,806,",
+      "or 179% of the ₦80,000,000 outstanding", "In naira, the reference price is down 11% since September 2026"]) expect(page).toContain(expected);
+    expect(page).not.toContain("Change prices");
+  });
+  it("says there is nothing to compare lithium with, and still estimates its planned margin", async () => {
+    await update();
+    await signIn("investorB");
+    const page = await text(app.party.PartyTransaction({ role: "investor", id: TX.meridian }));
+    expect(page).toContain("No published price is comparable with this lithium");
+    expect(page).toContain("Estimated result on one MT At the projected selling price ₦95,000 profit");
+    expect(page).not.toContain("At the reference price");
+  });
+  it("shows a portfolio's exposure to each commodity's price", async () => {
+    await update();
+    const { PartyOverview } = await import("@/components/party/overview");
+    await signIn("investorA");
+    const page = await text(PartyOverview({ role: "investor" }));
+    expect(page).toMatch(/Commodity price exposure .*Sesame 1 transaction ₦80,000,000 61\.5% ₦142,806,\d{3} 179% of outstanding (up|down) [\d.]+% Soybeans 1 transaction ₦50,000,000 38\.5% Not measured (up|down) [\d.]+%/);
+    await signIn("investorB");
+    expect(await text(PartyOverview({ role: "investor" }))).toMatch(/Lithium 1 transaction ₦50,000,000 100% No comparable price No comparable price/);
+    await signIn("alpha");
+    expect(await text(PartyOverview({ role: "investee" }))).not.toContain("Commodity price exposure");
+  });
+  it("keeps the money on the page when the market can't be read", async () => {
+    await update();
+    await db.as("postgres", "alter table public.exchange_rates rename to hidden");
+    await signIn("investorA");
+    const page = await text(app.party.PartyTransaction({ role: "investor", id: TX.alpha }));
+    expect(page).toContain("₦80,000,000");
+    expect(page).toContain("No reference price is available in naira just now");
   });
 });

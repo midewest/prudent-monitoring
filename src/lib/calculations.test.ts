@@ -4,6 +4,7 @@ import {
   investorExposure,
   deviationPct,
   isProcurementRisk,
+  milestoneProgress,
   portfolioTotals,
   procurement,
   validateRepayment,
@@ -29,6 +30,37 @@ describe("amounts in kobo", () => {
   });
   it("stays exact on the largest amount the app accepts", () => {
     expect(outstandingExposure(999_999_999_999.99, [{ amount: 0.01 }])).toBe(999_999_999_999.98);
+  });
+});
+
+describe("milestoneProgress", () => {
+  const TODAY = "2026-12-26";
+  const stands = (milestone: Partial<Parameters<typeof milestoneProgress>[0]>, figures = {}) =>
+    milestoneProgress({ status: "pending", dueDate: TODAY, targetVolume: null, targetRepaid: null, ...milestone }, { verifiedVolume: 80, repaid: 20_000_000, ...figures }, TODAY);
+
+  it("meets a volume target from verified procurement, and a repayment target from the total repaid", () => {
+    expect(stands({ targetVolume: 100 })).toEqual({ state: "upcoming", reached: 80, pct: 80 });
+    expect(stands({ targetVolume: 80 })).toEqual({ state: "met", reached: 80, pct: 100 });
+    expect(stands({ targetRepaid: 20_000_000 })).toEqual({ state: "met", reached: 20_000_000, pct: 100 });
+    expect(stands({ targetRepaid: 50_000_000 })).toMatchObject({ state: "upcoming", pct: 40 });
+  });
+  it("counts nothing as reached until something is verified, and moves back if a figure does", () => {
+    expect(stands({ targetVolume: 80 }, { verifiedVolume: null })).toEqual({ state: "upcoming", reached: 0, pct: 0 });
+    expect(stands({ targetRepaid: 20_000_000, dueDate: "2026-12-20" }, { repaid: 15_000_000 })).toMatchObject({ state: "overdue" });
+  });
+  it("is overdue only once its due day has passed", () => {
+    expect(stands({ dueDate: TODAY }).state).toBe("upcoming");
+    expect(stands({ dueDate: "2026-12-25" }).state).toBe("overdue");
+  });
+  it("leaves one without a target to the report that confirms it", () => {
+    expect(stands({ status: "completed", dueDate: "2026-01-01" })).toEqual({ state: "met", reached: null, pct: null });
+  });
+  it("is never overdue or met once withdrawn", () => {
+    expect(stands({ status: "withdrawn", targetVolume: 80, dueDate: "2026-01-01" }).state).toBe("withdrawn");
+  });
+  it("isn't missed or met by a rounding error", () => {
+    expect(stands({ targetRepaid: 0.3 }, { repaid: 0.1 + 0.2 }).state).toBe("met");
+    expect(stands({ targetRepaid: 0.3 }, { repaid: 0.29 }).state).toBe("upcoming");
   });
 });
 
@@ -74,14 +106,18 @@ describe("deviationPct / isProcurementRisk", () => {
     expect(isProcurementRisk(100, 95, 10)).toBe(false);
   });
   it("does not fire exactly on the threshold, whatever the numbers", () => {
+    const wrong: string[] = [];
+    let checked = 0;
     for (let expected = 1; expected <= 2000; expected++) {
       for (const threshold of [5, 10, 12.5, 15, 20, 25]) {
         // Volumes are stored to three decimals, so these are all ones the app can hold.
         const actual = (expected * (100 - threshold)) / 100;
-        expect(isProcurementRisk(expected, actual, threshold)).toBe(false);
-        expect(isProcurementRisk(expected, actual - 0.001, threshold)).toBe(true);
+        if (isProcurementRisk(expected, actual, threshold) !== false) wrong.push(`${actual} of ${expected} at ${threshold}%`);
+        if (isProcurementRisk(expected, actual - 0.001, threshold) !== true) wrong.push(`just under ${actual} of ${expected} at ${threshold}%`);
+        checked++;
       }
     }
+    expect({ checked, wrong }).toEqual({ checked: 12_000, wrong: [] });
     expect(isProcurementRisk(100, 89.999, 10)).toBe(true);
   });
   it("throws on non-positive expected volume", () => {

@@ -319,8 +319,8 @@ describe("the service-role key", () => {
   });
   it("is used only by the price actions, and its client is never handed out", () => {
     expect(files.filter((file) => /price-writer"/.test(code(file)))).toEqual(["lib/prices/actions.ts"]);
-    expect([...code(WRITER).matchAll(/^export .*?(\w+)(?: =|\(| = \{)/gm)].map(([, name]) => name)).toEqual(["canSavePrices", "Saved", "recordPriceUpdate", "recordPriceReview", "recordPriceWithdrawal"]);
-    // Nothing but the three audited functions.
-    expect([...code(WRITER).matchAll(/serviceClient\(\)\.(\w+)\("(\w+)"/g)].map(([, how, what]) => `${how} ${what}`)).toEqual(["rpc record_price_update", "rpc review_price", "rpc set_price_withdrawn"]);
+    expect([...code(WRITER).matchAll(/^export .*?(\w+)(?: =|\(| = \{)/gm)].map(([, name]) => name)).toEqual(["canSavePrices", "Saved", "recordPriceUpdate", "recordRates", "recordPriceReview", "recordPriceWithdrawal"]);
+    // Nothing but the four audited functions.
+    expect([...code(WRITER).matchAll(/serviceClient\(\)\.(\w+)\("(\w+)"/g)].map(([, how, what]) => `${how} ${what}`)).toEqual(["rpc record_price_update", "rpc record_exchange_rates", "rpc review_price", "rpc set_price_withdrawn"]);
   });
 });

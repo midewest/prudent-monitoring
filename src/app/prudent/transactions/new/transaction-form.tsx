@@ -5,6 +5,7 @@ import { controlProps, FormField, SELECT } from "@/components/form-field";
 import { TextLink } from "@/components/text-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { parseDecimal } from "@/lib/decimal";
 import { formatNaira } from "@/lib/format";
 import { createTransaction } from "@/lib/transactions/actions";
@@ -40,6 +41,11 @@ export function TransactionForm({ id, investors, investees }: { id: string; inve
         {field("investor", "Investor", choice("investor", investors), "Whose capital is being deployed.")}
       </div>
       {field("commodity", "Commodity", <Input {...props("commodity")} required maxLength={60} autoComplete="off" />)}
+      {field("activity", "Commercial activity", <Textarea {...props("activity")} required maxLength={300} rows={3} />, "What the business will do with the capital.")}
+      <div className="grid gap-6 sm:grid-cols-2">
+        {field("starts", "Starts", <Input {...props("starts")} type="date" required />)}
+        {field("ends", "Ends", <Input {...props("ends")} type="date" required />)}
+      </div>
       {field("capital", "Capital deployed (₦)",
         <Input {...props("capital")} required inputMode="decimal" autoComplete="off" onChange={(e) => setCapital(e.target.value)} />,
         amount !== null && Number(amount) > 0 ? formatNaira(Number(amount)) : "In naira.")}
@@ -51,7 +57,7 @@ export function TransactionForm({ id, investors, investees }: { id: string; inve
       {field("threshold", "Alert threshold (%)", <Input {...props("threshold")} required inputMode="decimal" autoComplete="off" />,
         "An alert is raised when verified procurement falls short of the expected volume by more than this.")}
       <p className="rounded-xl bg-muted p-4 text-sm">
-        Check these details first. The investee, investor, commodity, amount and unit can&apos;t be changed after you create the transaction.
+        The investee, investor, commodity, amount and unit can be corrected until the first report is published or repayment recorded. After that they are fixed.
       </p>
       <p role="alert" className="text-sm text-destructive empty:hidden">
         {state?.message ?? (Object.keys(errors).length > 0 ? "Nothing was saved. Fix the fields marked above." : null)}

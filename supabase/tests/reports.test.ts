@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { isProcurementRisk } from "../../src/lib/calculations";
+import { setsVolume } from "../../src/lib/reports/amendments";
 import { MODES, ORGS, SEEDED_REPORT, TX, TestDb, USERS, draft, publish, publishVolume, verify } from "./harness";
 
 describe.each(MODES)("reports, verified volume and alerts ($mode)", ({ autoExpose }) => {
@@ -19,6 +20,100 @@ describe.each(MODES)("reports, verified volume and alerts ($mode)", ({ autoExpos
   const openAlerts = async (tx = TX.alpha) => (await alerts(tx)).filter((a) => a.status === "open");
   const setTerms = (set: string, tx = TX.alpha) =>
     db.affected("prudent", `update public.transactions set ${set} where id = '${tx}'`);
+
+  /** Prudent drafts a correction to a report; returns its id. */
+  async function amend(id: string, volume: number | null, { reason = "The weighbridge log was misread" as string | null, tx = TX.alpha, who = "prudent" as "prudent" | "investorA" | "postgres" } = {}) {
+    const [row] = await db.as<{ id: string }>(who, `insert into public.monitoring_reports (transaction_id, summary, reported_volume, amends_id, amendment_reason)
+      values ($1, 'corrected', $2, $3, $4) returning id`, [tx, volume, id, reason]);
+    return row.id;
+  }
+  const publishAmendment = async (id: string, volume: number | null) => { const next = await amend(id, volume); await verify(db, next); await publish(db, next); return next; };
+
+  describe("amendments", () => {
+    it("a published report is corrected by a new one that names it and says why; the original is untouched", async () => {
+      const before = await report(SEEDED_REPORT);
+      const id = await publishAmendment(SEEDED_REPORT, 92);
+      expect(await report(id)).toMatchObject({ amends_id: SEEDED_REPORT, amendment_reason: "The weighbridge log was misread", status: "published" });
+      expect(await report(SEEDED_REPORT)).toEqual(before);
+      expect(await volume()).toEqual({ v: 92, r: id });
+      expect(await openAlerts()).toEqual([]); // 8% short is within the threshold
+      const [created] = await db.as<{ metadata: Record<string, unknown> }>("prudent", "select metadata from public.audit_log where entity_id = $1 and action = 'monitoring_reports.created'", [id]);
+      expect(created.metadata).toMatchObject({ amends_id: SEEDED_REPORT, amendment_reason: "The weighbridge log was misread" });
+      expect(await db.as("prudent", "select action, amends_id from public.audit_trail where entity_id = $1 order by created_at", [id])).toEqual(
+        ["created", "verified", "published"].map((step) => ({ action: `monitoring_reports.${step}`, amends_id: SEEDED_REPORT })));
+    });
+    it("nobody outside Prudent can start one, and its parties see it only once it is published", async () => {
+      await expect(amend(SEEDED_REPORT, 90, { who: "investorA" })).rejects.toThrow(/row-level security|permission denied/);
+      const id = await amend(SEEDED_REPORT, 90);
+      const seen = () => db.as("investorA", "select id from public.monitoring_reports where amends_id = $1", [SEEDED_REPORT]);
+      expect(await seen()).toEqual([]);
+      await verify(db, id);
+      expect(await seen()).toEqual([]);
+      await publish(db, id);
+      expect(await seen()).toEqual([{ id }]);
+    });
+    it("needs a published report on the same transaction, and a reason", async () => {
+      const waiting = await draft(db, 80), elsewhere = await publishVolume(db, null, TX.horizon);
+      await expect(amend(waiting, 80)).rejects.toThrow(/only a published report can be amended/);
+      await expect(amend("e0000000-0000-0000-0000-0000000000ff", 80)).rejects.toThrow(/only a published report can be amended/);
+      await expect(amend(elsewhere, 80)).rejects.toThrow(/amendment_on_same_tx/);
+      for (const reason of [null, "", "  \n"]) await expect(amend(SEEDED_REPORT, 80, { reason }), JSON.stringify(reason)).rejects.toThrow(/amendment_says_why/);
+      await expect(db.as("prudent", "insert into public.monitoring_reports (transaction_id, summary, amendment_reason) values ($1, 'x', 'why')", [TX.alpha])).rejects.toThrow(/amendment_says_why/);
+    });
+    it("a report is amended once; the next correction amends the amendment", async () => {
+      const first = await publishAmendment(SEEDED_REPORT, 90);
+      await expect(amend(SEEDED_REPORT, 91)).rejects.toThrow(/uq_amended_once/);
+      const second = await publishAmendment(first, 91);
+      expect(await volume()).toEqual({ v: 91, r: second });
+    });
+    it("a deleted draft frees the report to be amended again", async () => {
+      const id = await amend(SEEDED_REPORT, 90);
+      await db.as("prudent", "delete from public.monitoring_reports where id = $1", [id]);
+      await publishAmendment(SEEDED_REPORT, 90);
+    });
+    it("what it amends is fixed, and its reason is fixed once it is verified", async () => {
+      const other = await publishVolume(db, 85), id = await amend(SEEDED_REPORT, 90);
+      const set = (who: "prudent" | "postgres", change: string) => db.as(who, `update public.monitoring_reports set ${change} where id = '${id}'`);
+      await expect(set("prudent", `amends_id = '${other}'`)).rejects.toThrow(/permission denied/);
+      for (const target of [`'${other}'`, "null"]) await expect(set("postgres", `amends_id = ${target}`)).rejects.toThrow(/cannot be changed/);
+      await set("prudent", "amendment_reason = 'A clearer reason'");
+      await verify(db, id);
+      await expect(set("prudent", "amendment_reason = 'Another'")).rejects.toThrow(/reopen the report first/);
+    });
+    it("can't quietly drop a measurement the original stated", async () => {
+      const id = await amend(SEEDED_REPORT, null);
+      await verify(db, id);
+      await expect(publish(db, id)).rejects.toMatchObject({ code: "PT412" });
+      expect(await volume()).toEqual({ v: 80, r: SEEDED_REPORT });
+      const unmeasured = await publishVolume(db, null); // one that stated none can be amended with none, or with one
+      const still = await publishAmendment(unmeasured, null);
+      expect(await volume()).toEqual({ v: 80, r: SEEDED_REPORT });
+      expect(await volume()).not.toMatchObject({ r: still });
+    });
+    it("correcting an old report never undoes a newer measurement, however many corrections there are, and the app agrees", async () => {
+      const agrees = async (amends: string | null, reported: number | null) => {
+        const rows = await db.as<{ id: string; amends: string | null; at: string | null }>("prudent", "select id, amends_id amends, to_char(published_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') at from public.monitoring_reports where transaction_id = $1", [TX.alpha]);
+        return setsVolume({ amendsId: amends, reportedVolume: reported }, rows.map((r) => ({ id: r.id, amendsId: r.amends, publishedAt: r.at })), (await volume()).r as string);
+      };
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 5)); // the app reads to the millisecond
+      await pause();
+      const newer = await publishVolume(db, 95);
+      await pause();
+      expect(await agrees(SEEDED_REPORT, 60)).toBe(false);
+      const first = await publishAmendment(SEEDED_REPORT, 60);
+      expect(await volume()).toEqual({ v: 95, r: newer });
+      expect(await agrees(first, 61)).toBe(false);
+      await publishAmendment(first, 61); // published after the newer one, but still about the older measurement
+      expect(await volume()).toEqual({ v: 95, r: newer });
+      expect(await agrees(newer, 96)).toBe(true);
+      const corrected = await publishAmendment(newer, 96);
+      expect(await volume()).toEqual({ v: 96, r: corrected });
+      expect(await agrees(null, 70)).toBe(true);
+      const latest = await publishVolume(db, 70);
+      expect(await volume()).toEqual({ v: 70, r: latest });
+      expect(await agrees(corrected, null)).toBe(false);
+    });
+  });
 
   describe("lifecycle", () => {
     it("drafts and verified-but-unpublished reports are invisible and move nothing", async () => {
@@ -273,7 +368,7 @@ describe.each(MODES)("reports, verified volume and alerts ($mode)", ({ autoExpos
     it("a second open automatic alert is impossible at the database level", async () => {
       const copy = (columns: string) => db.as("postgres", `insert into public.risk_alerts (transaction_id, title, detail, auto_generated, ${columns})
         select transaction_id, title, detail, auto_generated, ${columns} from public.risk_alerts`);
-      await expect(copy("report_id, expected_volume, actual_volume, unit, threshold_pct")).rejects.toThrow(/uq_open_auto_alert/);
+      await expect(copy("report_id, expected_volume, actual_volume, unit, threshold_pct")).rejects.toThrow(/uq_open_alert_of_each_kind/);
       await expect(copy("unit")).rejects.toThrow(/alert_shows_its_figures/);
     });
     it("recalculates when the threshold or expected volume changes", async () => {

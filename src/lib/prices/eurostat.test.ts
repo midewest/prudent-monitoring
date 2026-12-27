@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { fetchReferences, readAnswer, REQUEST_URL, type Observation } from "./eurostat";
-import { expectedMonth, freshness } from "./freshness";
-import { referenceFor, REFERENCES } from "./references";
+import { fetchReferences, readAnswer, REQUEST_URL } from "./eurostat";
+import * as age from "./freshness";
+import type { Observation } from "./observation";
+import { benchmarkFor, EUROSTAT, REFERENCES, referencesFor, SOURCES } from "./references";
 
 /** Eurostat's real answer to the app's request on 24 December 2026. */
 const REAL = readFileSync("src/test/fixtures/eurostat-2026-12-16.json", "utf8");
@@ -21,7 +22,7 @@ const at = (body: Body, product: string, partner: string, indicator: string, mon
 const [VALUE, QUANTITY] = ["VALUE_IN_EUROS", "QUANTITY_IN_100KG"];
 const read = (body: unknown) => { const answer = readAnswer(body); if (!answer.ok) throw new Error(answer.reason); return answer; };
 const of = (observations: Observation[], commodity: string, month: string) => observations.find((o) => o.commodity === commodity && o.month === `${month}-01`);
-const perTonne = (o?: Observation) => o && o.trade_value / (o.trade_quantity / 10);
+const perTonne = (o?: Observation) => (o && "trade_value" in o ? o.trade_value / (o.trade_quantity / 10) : undefined);
 
 describe("the request", () => {
   it("is exactly the one that was verified", () => {
@@ -29,18 +30,23 @@ describe("the request", () => {
       + "&partner=NG&partner=EXT_EU27_2020&product=120740&product=1201&product=283691&flow=1&indicators=VALUE_IN_EUROS&indicators=QUANTITY_IN_100KG&sinceTimePeriod=2024-01");
   });
   it("matches each commodity to its product and origin", () => {
-    expect(REFERENCES.map((r) => [r.commodity, r.product, r.partner])).toEqual([
+    expect(EUROSTAT.map((r) => [r.commodity, r.product, r.partner])).toEqual([
       ["Sesame", "120740", "NG"], ["Soybeans", "1201", "EXT_EU27_2020"], ["Lithium", "283691", "EXT_EU27_2020"],
     ]);
   });
   it("gives a reference only to the exact commodity", () => {
-    expect(referenceFor(" soybeans ")?.product).toBe("1201");
-    for (const other of ["Lithium ore", "Spodumene", "Sesame oil", "Soybean", "Cocoa", ""]) expect(referenceFor(other), other).toBeUndefined();
+    expect(referencesFor(" soybeans ").map((r) => r.source)).toEqual(["imf", "eurostat"]);
+    for (const other of ["Lithium ore", "Spodumene", "Sesame oil", "Soybean", "Cocoa", ""]) expect(referencesFor(other), other).toEqual([]);
+  });
+  it("compares a deal with one reference at most, and never one for a different product", () => {
+    for (const commodity of new Set(REFERENCES.map((r) => r.commodity))) expect(referencesFor(commodity).filter((r) => r.benchmark).length, commodity).toBeLessThan(2);
+    expect(REFERENCES.filter((r) => r.benchmark && r.notComparable)).toEqual([]);
+    expect(benchmarkFor("Lithium")).toBeUndefined();
   });
 });
 
 describe("what each reference says about itself", () => {
-  const [sesame, soybeans, lithium] = REFERENCES;
+  const [sesame, soybeans, lithium] = EUROSTAT;
   it("labels sesame, soybeans and lithium as agreed", () => {
     expect(sesame.description).toBe("Nigerian-origin sesame: EU import unit value, not a Nigerian domestic market price.");
     expect(soybeans.description).toMatch(/outside the EU, not a Nigerian-origin price/);
@@ -54,7 +60,7 @@ describe("Eurostat's real answer", () => {
   it("gives 34 months of each reference, and leaves out months with no figures yet", () => {
     expect(problems).toEqual([]);
     expect(publishedAt).toBe("2026-12-16T10:00:00.000Z");
-    for (const { commodity } of REFERENCES) {
+    for (const { commodity } of EUROSTAT) {
       const months = observations.filter((o) => o.commodity === commodity).map((o) => o.month);
       expect([months.length, months[0], months.at(-1)], commodity).toEqual([34, "2024-01-01", "2026-10-01"]);
     }
@@ -203,6 +209,8 @@ describe("asking Eurostat", () => {
 
 /** Eurostat publishes about 46 days after a month ends. With 30 days' grace, it is due by day 76. */
 describe("how old a figure is", () => {
+  const { publishedAfterDays } = SOURCES.eurostat;
+  const expectedMonth = (now: Date) => age.expectedMonth(now, publishedAfterDays), freshness = (month: string, now: Date) => age.freshness(month, now, publishedAfterDays);
   const on = (day: string) => new Date(`${day}T12:00:00Z`);
   it("October 2026 ends on the 31st, was published on day 46, and is due by day 76, 15 January", () => {
     expect((Date.parse("2026-12-16") - Date.parse("2026-10-31")) / 86_400_000).toBe(46);

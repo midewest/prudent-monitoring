@@ -16,6 +16,8 @@ const schema = z.object({
     context.addIssue({ code: "custom", message: VOLUME });
     return z.NEVER;
   }),
+  /** Why a published report is being corrected. Only an amendment has one. */
+  reason: prose(500, "Keep the reason to 500 characters.").transform((text) => text || null),
 });
 
 export type ReportInput = z.output<typeof schema>;
@@ -23,12 +25,20 @@ export type Field = keyof ReportInput;
 export type Values = Record<Field, string>;
 const FIELDS = Object.keys(schema.shape) as Field[];
 
-/** What was typed, plus either the checked report or a message for each field that needs fixing. */
-export function readReport(form: FormData) {
+/**
+ * What was typed, plus either the checked report or a message for each field that needs fixing. `amends` is the
+ * published report this one corrects, if it is an amendment.
+ */
+export function readReport(form: FormData, amends?: { reportedVolume: number | null } | null) {
   const values = Object.fromEntries(
     FIELDS.map((field) => { const typed = form.get(field); return [field, typeof typed === "string" ? typed.slice(0, 6000) : ""]; }),
   ) as Values;
-  const parsed = schema.safeParse(values);
+  const parsed = schema.superRefine(({ reason, volume }, context) => {
+    if (!amends) return;
+    if (reason === null) context.addIssue({ code: "custom", path: ["reason"], message: "Say what was wrong with the published report." });
+    // Left out, it would be unclear whether the old measurement still stands. The database refuses it too.
+    if (amends.reportedVolume !== null && volume === null) context.addIssue({ code: "custom", path: ["volume"], message: "Enter the volume, because the report this amends stated one." });
+  }).safeParse(values);
   if (parsed.success) return { values, report: parsed.data, errors: null };
   const errors: Partial<Values> = {};
   for (const { path, message } of parsed.error.issues) errors[path[0] as Field] ??= message;

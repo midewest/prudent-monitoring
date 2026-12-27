@@ -5,7 +5,9 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/access";
+import { insertOnce } from "@/lib/supabase/insert-once";
 import { createClient } from "@/lib/supabase/server";
+import { getReport } from "./data";
 import { readReport, type Values } from "./report-input";
 
 export type ReportFormState = {
@@ -26,6 +28,7 @@ const UNIQUE_VIOLATION = "23505";
 /** Raised by verify_report and publish_report when the report is not the version that was reviewed. */
 const CHANGED_SINCE_REVIEW = "PT409";
 const EVIDENCE_MISSING = "PT422";
+const VOLUME_MISSING = "PT412";
 const RULE_REFUSED = "P0001";
 
 const guid = z.guid();
@@ -37,45 +40,38 @@ export async function createReport(_previous: ReportFormState, form: FormData): 
 
   const sent = guid.safeParse(form.get("id"));
   const id = sent.success ? sent.data : randomUUID();
-  const { values, report, errors } = readReport(form);
+  const transaction = guid.safeParse(form.get("transaction")), amending = form.get("amends");
+  const amends = typeof amending === "string" && amending ? await getReport(amending) : null;
+  const { values, report, errors } = readReport(form, amends);
   if (!report) return { id, values, errors };
   const notSaved = {
     id, values, errors: {},
     message: "We couldn't confirm that this was saved. Please try again: it won't be created twice.",
   };
-  const transaction = guid.safeParse(form.get("transaction"));
   if (!transaction.success) return notSaved;
+  if (amending && (amends?.status !== "published" || amends.transactionId !== transaction.data)) {
+    return { ...notSaved, message: "Nothing was saved, because the report this would amend isn't a published report on this transaction." };
+  }
 
   // Every report starts as a draft. The status, author and audit entry are set by the database.
-  const row = { transaction_id: transaction.data, summary: report.summary, findings: report.findings, reported_volume: report.volume };
-  const supabase = await createClient();
-  let savedAs = id;
-  let { error } = await supabase.from("monitoring_reports").insert({ id, ...row });
-  if (error?.code === UNIQUE_VIOLATION) {
-    const { data: existing, error: readError } = await supabase
-      .from("monitoring_reports").select("transaction_id, summary, findings, reported_volume").eq("id", id)
-      .maybeSingle<Record<string, unknown>>();
-    if (readError) return notSaved;
-    const same = existing && Object.entries(row).every(([column, value]) =>
-      typeof existing[column] === "number" ? value !== null && existing[column] === Number(value) : existing[column] === value);
-    error = null;
-    if (!same) {
-      // Not a repeat: the browser kept an old form open and it now describes something new.
-      savedAs = randomUUID();
-      ({ error } = await supabase.from("monitoring_reports").insert({ id: savedAs, ...row }));
-    }
-  }
-  if (error) return notSaved;
+  const saved = await insertOnce(await createClient(), "monitoring_reports", id, {
+    transaction_id: transaction.data, summary: report.summary, findings: report.findings, reported_volume: report.volume,
+    ...(amends && { amends_id: amends.id, amendment_reason: report.reason }),
+  });
+  // Each report is amended once at most: a further correction amends the amendment.
+  if (saved.error?.code === UNIQUE_VIOLATION && amends) return { ...notSaved, message: "Nothing was saved, because someone has already started an amendment to this report. Open the report to find it." };
+  if (saved.error) return notSaved;
 
   refresh();
-  redirect(`/prudent/reports/${savedAs}`);
+  redirect(`/prudent/reports/${saved.id}`);
 }
 
 export async function updateReport(_previous: ReportFormState, form: FormData): Promise<ReportFormState> {
   await requireRole("prudent");
 
-  const { values, report, errors } = readReport(form);
   const id = guid.safeParse(form.get("id"));
+  const { amendsId = null } = (id.success && await getReport(id.data)) || {};
+  const { values, report, errors } = readReport(form, amendsId ? await getReport(amendsId) : null);
   const seen = version.safeParse(form.get("version"));
   const state = { id: id.data ?? "", version: seen.data, values, errors: {} };
   if (!report) return { ...state, errors };
@@ -85,7 +81,7 @@ export async function updateReport(_previous: ReportFormState, form: FormData): 
   // Only the draft that was opened: this matches nothing if it has changed or is no longer a draft.
   const { data, error } = await supabase
     .from("monitoring_reports")
-    .update({ summary: report.summary, findings: report.findings, reported_volume: report.volume })
+    .update({ summary: report.summary, findings: report.findings, reported_volume: report.volume, ...(amendsId && { amendment_reason: report.reason }) })
     .eq("id", id.data).eq("status", "draft").eq("updated_at", seen.data)
     .select("id");
   if (error) return { ...state, message: "We couldn't save your changes. Please try again." };
@@ -138,6 +134,7 @@ function outcome(error: { code: string } | null): StepState {
   if (error.code === EVIDENCE_MISSING) {
     return { message: "Nothing was verified, because one of the evidence files is missing. Open each one to find it, then remove it and upload it again." };
   }
+  if (error.code === VOLUME_MISSING) return { message: "Nothing was published. The report this amends stated a volume, so this one has to as well. Return it to draft to add one." };
   if (error.code === RULE_REFUSED) return { message: "That step isn't available, because this report has moved on. This is how it stands now." };
   return { message: "We couldn't confirm that this went through. Reload the page to see how the report stands." };
 }

@@ -48,6 +48,18 @@ create table if not exists public.organizations (
   type public.org_type not null,
   created_at timestamptz not null default now()
 );
+-- An investee's profile. Investors have none, so an investee who can see who their investor is learns
+-- the name and nothing more.
+alter table public.organizations
+  add column if not exists sector              text,
+  add column if not exists location            text,
+  add column if not exists registration_number text,
+  add column if not exists contact_name        text,
+  add column if not exists contact_email       text;
+do $$ begin
+  alter table public.organizations add constraint only_investees_have_a_profile check (
+    type = 'investee' or num_nonnulls(sector, location, registration_number, contact_name, contact_email) = 0);
+exception when duplicate_object then null; end $$;
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -91,6 +103,29 @@ do $$ begin
   alter table public.transactions add constraint tx_investee_is_investee
     foreign key (investee_org_id, investee_type) references public.organizations(id, type);
 exception when duplicate_object then null; end $$;
+-- What the business will do with the capital, and between which dates.
+alter table public.transactions
+  add column if not exists commercial_activity text,
+  add column if not exists starts_on date,
+  add column if not exists ends_on   date;
+do $$ begin
+  alter table public.transactions add constraint tx_ends_after_it_starts check (ends_on >= starts_on);
+exception when duplicate_object then null; end $$;
+-- The prices the deal was planned on, in naira per unit of goods, and the day they were agreed. Set together or not
+-- at all. Estimated profit and the comparison with the market are worked out from these each time, never stored.
+alter table public.transactions
+  add column if not exists purchase_price  numeric(18,2),
+  add column if not exists selling_price   numeric(18,2),
+  add column if not exists other_costs     numeric(18,2),
+  add column if not exists priced_on       date,
+  add column if not exists price_alert_pct numeric(5,2) not null default 10 check (price_alert_pct between 0 and 100);
+do $$ begin
+  -- NaN counts as larger than Infinity, so "less than Infinity" refuses both.
+  alter table public.transactions add constraint tx_prices_are_complete check (
+    num_nonnulls(purchase_price, selling_price, other_costs, priced_on) in (0, 4)
+    and purchase_price > 0 and purchase_price < 'Infinity' and selling_price > 0 and selling_price < 'Infinity'
+    and other_costs >= 0 and other_costs < 'Infinity');
+exception when duplicate_object then null; end $$;
 create index if not exists idx_tx_investor on public.transactions(investor_org_id);
 create index if not exists idx_tx_investee on public.transactions(investee_org_id);
 
@@ -122,6 +157,52 @@ create table if not exists public.monitoring_reports (
 create index if not exists idx_reports_tx on public.monitoring_reports(transaction_id);
 -- Lets an alert or recommendation prove that its report is about the same transaction.
 create unique index if not exists uq_reports_id_tx on public.monitoring_reports(id, transaction_id);
+-- A published report is never edited. A correction is a new report that names the one it amends and says why, so both
+-- stay readable and the history between them is explicit. Each report is amended at most once: the next correction
+-- amends the amendment.
+alter table public.monitoring_reports
+  add column if not exists amends_id uuid,
+  add column if not exists amendment_reason text;
+do $$ begin
+  alter table public.monitoring_reports add constraint amendment_says_why check (
+    (amends_id is null) = (amendment_reason is null) and amendment_reason ~ '\S' and amends_id <> id);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.monitoring_reports add constraint amendment_on_same_tx
+    foreign key (amends_id, transaction_id) references public.monitoring_reports(id, transaction_id);
+exception when duplicate_object then null; end $$;
+create unique index if not exists uq_amended_once on public.monitoring_reports(amends_id);
+
+-- What was agreed, and by when. A milestone with a target is a volume or a repayment, and whether it has
+-- been met is worked out from verified procurement or recorded repayments, never typed in. Any other is
+-- completed by naming the published report that confirms it.
+alter table public.milestones
+  alter column due_date set not null,
+  add column if not exists target_volume numeric(18,3) check (target_volume > 0 and target_volume < 'Infinity'),
+  add column if not exists target_repaid numeric(18,2) check (target_repaid > 0 and target_repaid < 'Infinity'),  -- in total, not on its own
+  add column if not exists completed_on date,
+  add column if not exists report_id uuid,
+  add column if not exists created_by uuid default auth.uid() references public.profiles(id),
+  add column if not exists status_by uuid references public.profiles(id),  -- null until it first changes
+  add column if not exists status_at timestamptz not null default now();
+do $$ begin
+  alter table public.milestones add constraint milestone_status check (status in ('pending', 'completed', 'withdrawn'));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.milestones add constraint milestone_has_title check (title ~ '\S');
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.milestones add constraint milestone_has_one_target check (num_nonnulls(target_volume, target_repaid) <= 1);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.milestones add constraint milestone_completion_is_confirmed check (
+    num_nonnulls(completed_on, report_id) = case status when 'completed' then 2 else 0 end
+    and (status <> 'completed' or num_nonnulls(target_volume, target_repaid) = 0));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.milestones add constraint milestone_report_on_same_tx
+    foreign key (report_id, transaction_id) references public.monitoring_reports(id, transaction_id);
+exception when duplicate_object then null; end $$;
 
 do $$ begin
   alter table public.transactions add constraint tx_verified_report_fk
@@ -183,11 +264,14 @@ create table if not exists public.risk_alerts (
   updated_at timestamptz not null default now()
 );
 create index if not exists idx_alerts_tx on public.risk_alerts(transaction_id);
--- At most one open automatic alert per transaction. This is what makes generation idempotent.
-create unique index if not exists uq_open_auto_alert on public.risk_alerts(transaction_id)
+-- Two kinds of automatic alert: verified procurement fell short, or the market price fell since the deal was priced.
+alter table public.risk_alerts add column if not exists kind text not null default 'shortfall';
+-- At most one open automatic alert of each kind per transaction. This is what makes generation idempotent.
+drop index if exists public.uq_open_auto_alert;
+create unique index if not exists uq_open_alert_of_each_kind on public.risk_alerts(transaction_id, kind)
   where auto_generated and status = 'open'::public.alert_status;
--- The figures behind an automatic alert: volumes of goods, never money. An open alert is kept in step
--- with its transaction; a closed one keeps the figures it closed on, and says why it closed.
+-- The figures behind an automatic alert. An open alert is kept in step with its transaction and the market; a closed
+-- one keeps the figures it closed on, and says why it closed.
 alter table public.risk_alerts
   add column if not exists report_id uuid,                    -- the published report behind actual_volume
   add column if not exists expected_volume numeric(18,3) check (expected_volume > 0),
@@ -197,7 +281,15 @@ alter table public.risk_alerts
   add column if not exists deviation_pct numeric
     generated always as (round((expected_volume - actual_volume) / expected_volume * 100, 6)) stored,
   add column if not exists resolved_at timestamptz,
-  add column if not exists resolution text;
+  add column if not exists resolution text,
+  -- For a price fall: the reference price in naira per tonne, in the month the deal was priced and in the latest one.
+  add column if not exists price_series text,
+  add column if not exists base_month   date,
+  add column if not exists base_price   numeric(18,2) check (base_price > 0),
+  add column if not exists latest_month date,
+  add column if not exists latest_price numeric(18,2) check (latest_price > 0),
+  add column if not exists fall_pct numeric
+    generated always as (round((base_price - latest_price) / base_price * 100, 6)) stored;
 do $$ begin
   alter table public.risk_alerts add constraint alert_report_on_same_tx
     foreign key (report_id, transaction_id) references public.monitoring_reports(id, transaction_id);
@@ -207,13 +299,18 @@ update public.risk_alerts a
   set report_id = t.verified_report_id, expected_volume = t.expected_volume, actual_volume = t.actual_volume,
       unit = t.unit, threshold_pct = t.deviation_threshold_pct
   from public.transactions t
-  where t.id = a.transaction_id and a.auto_generated and a.status = 'open' and a.report_id is null;
-do $$ begin
-  alter table public.risk_alerts add constraint alert_shows_its_figures check (
-    not auto_generated
-    or (num_nulls(report_id, expected_volume, actual_volume, unit, threshold_pct) = 0
-        and (status <> 'open' or (expected_volume - actual_volume) * 100 > threshold_pct * expected_volume)));
-exception when duplicate_object then null; end $$;
+  where t.id = a.transaction_id and a.auto_generated and a.kind = 'shortfall' and a.status = 'open' and a.report_id is null;
+alter table public.risk_alerts drop constraint if exists alert_shows_its_figures;
+alter table public.risk_alerts add constraint alert_shows_its_figures check (
+  case kind
+    when 'shortfall' then num_nonnulls(price_series, base_month, base_price, latest_month, latest_price) = 0
+      and (not auto_generated
+        or (num_nulls(report_id, expected_volume, actual_volume, unit, threshold_pct) = 0
+            and (status <> 'open' or (expected_volume - actual_volume) * 100 > threshold_pct * expected_volume)))
+    when 'price_fall' then auto_generated and num_nonnulls(report_id, expected_volume, actual_volume, unit) = 0
+      and num_nulls(price_series, base_month, base_price, latest_month, latest_price, threshold_pct) = 0
+      and (status <> 'open' or (base_price - latest_price) * 100 > threshold_pct * base_price)
+    else false end);
 do $$ begin
   alter table public.risk_alerts add constraint alert_closed_with_reason check (
     num_nulls(resolved_at, resolution) = case status when 'open' then 2 else 0 end);
@@ -256,12 +353,12 @@ create table if not exists public.commodity_prices (
 create index if not exists idx_prices_commodity on public.commodity_prices(commodity, observed_at desc);
 -- Where a real figure came from. observed_at is the first day of the month it covers, in UTC.
 alter table public.commodity_prices
-  add column if not exists series_code    text,           -- the exact Eurostat series
+  add column if not exists series_code    text,           -- the exact series, in its source's own terms
   add column if not exists description    text,           -- what it measures, in the words used when it was saved
   add column if not exists source_url     text,           -- the request that returned it
-  add column if not exists published_at   timestamptz,    -- the Eurostat release it came from
-  add column if not exists trade_value    numeric(18,2),  -- as published, in euros
-  add column if not exists trade_quantity numeric(18,3),  -- as published, in units of 100 kg
+  add column if not exists published_at   timestamptz,    -- the release it came from
+  add column if not exists trade_value    numeric(18,2),  -- as published by Eurostat, in euros
+  add column if not exists trade_quantity numeric(18,3),  -- as published by Eurostat, in units of 100 kg
   -- Two separate checks. Neither hides the other, and neither discards anything.
   add column if not exists change_pct     numeric(14,4),  -- against the figure before it, in the same release
   add column if not exists implausible    boolean not null default false,  -- outside the expected range: held back
@@ -274,23 +371,22 @@ alter table public.commodity_prices
 -- investees may see.
 alter table public.commodity_prices add column if not exists is_published boolean
   generated always as (not is_simulated and withdrawn_at is null and coalesce(review_decision = 'accepted', not implausible)) stored;
-do $$ begin
-  -- A made-up price can never carry a source, and a real one can never lack it.
-  alter table public.commodity_prices add constraint price_has_its_source check (
-    case when is_simulated
-      then num_nonnulls(series_code, description, source_url, published_at, trade_value, trade_quantity, change_pct, review_decision, withdrawn_at) = 0
-           and not implausible and not unusual_move
-      else num_nulls(series_code, description, source_url, published_at, trade_value, trade_quantity) = 0 end);
-exception when duplicate_object then null; end $$;
-do $$ begin
-  -- NaN counts as larger than Infinity, so "less than Infinity" refuses both.
-  alter table public.commodity_prices add constraint price_is_the_published_figure check (is_simulated or (
-    trade_value > 0 and trade_value < 'Infinity' and trade_quantity > 0 and trade_quantity < 'Infinity'
-    and price > 0 and price = round(trade_value / (trade_quantity / 10), 4)  -- 10 units of 100 kg to the tonne
-    and currency = 'EUR' and unit = 'MT'
-    and observed_at at time zone 'UTC' = date_trunc('month', observed_at at time zone 'UTC')
-    and published_at at time zone 'UTC' >= (observed_at at time zone 'UTC') + interval '1 month'));
-exception when duplicate_object then null; end $$;
+alter table public.commodity_prices drop constraint if exists price_has_its_source, drop constraint if exists price_is_the_published_figure;
+-- A made-up price can never carry a source, and a real one can never lack it.
+alter table public.commodity_prices add constraint price_has_its_source check (
+  case when is_simulated
+    then num_nonnulls(series_code, description, source_url, published_at, trade_value, trade_quantity, change_pct, review_decision, withdrawn_at) = 0
+         and not implausible and not unusual_move
+    else num_nulls(series_code, description, source_url, published_at) = 0 and num_nonnulls(trade_value, trade_quantity) in (0, 2) end);
+-- Eurostat publishes a value and a weight, and the price must be exactly what they give. The IMF publishes the price itself.
+-- NaN counts as larger than Infinity, so "less than Infinity" refuses both.
+alter table public.commodity_prices add constraint price_is_the_published_figure check (is_simulated or (
+  price > 0 and price < 'Infinity' and unit = 'MT'
+  and case when trade_value is null then currency = 'USD' and series_code like 'IMF.RES,PCPS:%'
+    else currency = 'EUR' and trade_value > 0 and trade_value < 'Infinity' and trade_quantity > 0 and trade_quantity < 'Infinity'
+         and price = round(trade_value / (trade_quantity / 10), 4) end  -- 10 units of 100 kg to the tonne
+  and observed_at at time zone 'UTC' = date_trunc('month', observed_at at time zone 'UTC')
+  and published_at at time zone 'UTC' >= (observed_at at time zone 'UTC') + interval '1 month'));
 do $$ begin
   alter table public.commodity_prices add constraint price_review_is_complete check (
     num_nonnulls(review_decision, reviewed_at) in (0, 2) and (review_decision is null or implausible or unusual_move));
@@ -298,6 +394,19 @@ exception when duplicate_object then null; end $$;
 -- One row for each month in each release. A revision is a new row beside the old one.
 create unique index if not exists idx_prices_release on public.commodity_prices(series_code, observed_at, published_at)
   where not is_simulated;
+
+-- What one euro was worth, from the European Commission's official rate for each month. Used only to put reference
+-- prices into naira. A saved rate is never changed or deleted.
+create table if not exists public.exchange_rates (
+  id uuid primary key default gen_random_uuid(),
+  currency text not null check (currency in ('NGN', 'USD')),
+  month date not null check (extract(day from month) = 1),
+  per_euro numeric(18,6) not null check (per_euro > 0 and per_euro < 'Infinity'),
+  source text not null,
+  source_url text not null,
+  fetched_at timestamptz not null default now(),
+  unique (currency, month)
+);
 
 create table if not exists public.audit_log (
   id uuid primary key default gen_random_uuid(),
@@ -352,8 +461,8 @@ as $fn$
   )
 $fn$;
 
--- Is this organisation visible to the current user? Your own, plus — for investors only — the
--- investees on your own transactions. Investees are not shown who their investor is.
+-- Is this organisation visible to the current user? Your own, plus the other party on your own
+-- transactions: an investee can always see which investors have access to its records.
 create or replace function public.can_see_org(p_org uuid)
 returns boolean language sql stable security definer set search_path = ''
 as $fn$
@@ -363,6 +472,10 @@ as $fn$
     or (public.auth_role() = 'investor' and exists (
       select 1 from public.transactions t
       where t.investee_org_id = p_org and t.investor_org_id = public.auth_org()
+    ))
+    or (public.auth_role() = 'investee' and exists (
+      select 1 from public.transactions t
+      where t.investor_org_id = p_org and t.investee_org_id = public.auth_org()
     )), false)
 $fn$;
 
@@ -396,6 +509,10 @@ begin
     if new.status <> 'draft' then
       raise exception 'reports must be created as draft';
     end if;
+    if new.amends_id is not null and not exists (
+      select 1 from public.monitoring_reports r where r.id = new.amends_id and r.status = 'published') then
+      raise exception 'only a published report can be amended';
+    end if;
     return new;
   end if;
 
@@ -412,9 +529,12 @@ begin
   if new.transaction_id <> old.transaction_id then
     raise exception 'a report cannot be moved to another transaction';
   end if;
+  if new.amends_id is distinct from old.amends_id then
+    raise exception 'which report this one amends cannot be changed';
+  end if;
   if old.status = 'verified'
-     and (new.summary, new.findings, new.reported_volume)
-         is distinct from (old.summary, old.findings, old.reported_volume) then
+     and (new.summary, new.findings, new.reported_volume, new.amendment_reason)
+         is distinct from (old.summary, old.findings, old.reported_volume, old.amendment_reason) then
     raise exception 'verified reports cannot be edited; reopen the report first';
   end if;
   if new.status <> old.status
@@ -511,11 +631,22 @@ end $fn$;
 
 -- One database transaction: status, verified volume, risk alert (trigger) and audit rows (triggers).
 -- Either all of it happens or none of it does. This is the only way a verified volume is ever set.
+-- When a measurement was first published, however often it has been corrected since. Null for no report.
+create or replace function private.first_published(p_report_id uuid)
+returns timestamptz language sql stable set search_path = ''
+as $fn$
+  with recursive versions as (
+    select amends_id, published_at from public.monitoring_reports where id = p_report_id
+    union all
+    select r.amends_id, r.published_at from public.monitoring_reports r join versions v on r.id = v.amends_id)
+  select published_at from versions where amends_id is null
+$fn$;
+
 create or replace function public.publish_report(p_report_id uuid, p_seen_updated_at timestamptz)
 returns void language plpgsql security definer set search_path = ''
 as $fn$
 declare
-  v_report public.monitoring_reports;
+  v_report public.monitoring_reports; v_amended public.monitoring_reports;
 begin
   perform private.require_prudent();
   -- Publications on one transaction happen one at a time, so the volume shown is always the one from
@@ -524,6 +655,10 @@ begin
     where id = (select transaction_id from public.monitoring_reports where id = p_report_id)
     for no key update;
   v_report := private.lock_report(p_report_id, 'verified', p_seen_updated_at, 'report not found or not verified');
+  select * into v_amended from public.monitoring_reports where id = v_report.amends_id;
+  if v_amended.reported_volume is not null and v_report.reported_volume is null then
+    raise exception 'an amendment must state the volume, because the report it amends did' using errcode = 'PT412';
+  end if;
 
   update public.monitoring_reports
     set status = 'published', published_by = (select auth.uid()), published_at = clock_timestamp()
@@ -531,7 +666,9 @@ begin
   if v_report.reported_volume is not null then
     update public.transactions
       set actual_volume = v_report.reported_volume, verified_report_id = p_report_id
-      where id = v_report.transaction_id;
+      where id = v_report.transaction_id
+        -- Correcting an old report must not undo a newer measurement. Mirrors setsVolume in src/lib/reports/amendments.ts.
+        and (private.first_published(verified_report_id) > private.first_published(v_report.amends_id)) is not true;
   end if;
 end $fn$;
 
@@ -579,7 +716,7 @@ begin
   if new.expected_volume is null or new.actual_volume is null then
     -- Nothing to measure. "Unknown" must not close an alert, or leave one quoting a removed target.
     if exists (select 1 from public.risk_alerts
-               where transaction_id = new.id and auto_generated and status = 'open') then
+               where transaction_id = new.id and kind = 'shortfall' and auto_generated and status = 'open') then
       raise exception 'the expected volume cannot be removed while a procurement alert is open';
     end if;
     return null;
@@ -603,7 +740,7 @@ begin
              trim_scale(new.deviation_threshold_pct)),
       true, 'open', true,
       new.verified_report_id, new.expected_volume, new.actual_volume, new.unit, new.deviation_threshold_pct)
-    on conflict (transaction_id) where auto_generated and status = 'open'::public.alert_status
+    on conflict (transaction_id, kind) where auto_generated and status = 'open'::public.alert_status
     do update set severity = excluded.severity, detail = excluded.detail, report_id = excluded.report_id,
         expected_volume = excluded.expected_volume, actual_volume = excluded.actual_volume,
         unit = excluded.unit, threshold_pct = excluded.threshold_pct, updated_at = clock_timestamp()
@@ -626,7 +763,7 @@ begin
                                        trim_scale(round(v_dev, 2)), trim_scale(new.deviation_threshold_pct))
             when v_dev = 0 then 'which is on target'
             else format('which is %s%% above target', trim_scale(round(-v_dev, 2))) end))
-      where transaction_id = new.id and auto_generated and status = 'open';
+      where transaction_id = new.id and kind = 'shortfall' and auto_generated and status = 'open';
   end if;
   return null;
 end $fn$;
@@ -653,6 +790,114 @@ create trigger trg_guard_alert before update or delete on public.risk_alerts
 drop trigger if exists trg_recalculate_risk on public.transactions;
 create trigger trg_recalculate_risk after insert or update on public.transactions
   for each row execute function private.recalculate_risk();
+
+-- The one reference each commodity is compared with. Lithium has none: the reference is for a refined chemical, not
+-- ore. Mirrors `benchmark` in src/lib/prices/references.ts, and a test checks that the two agree.
+create or replace function private.benchmark_series(p_commodity text)
+returns text language sql immutable set search_path = ''
+as $fn$
+  select case lower(btrim(p_commodity))
+    when 'sesame' then 'DS-045409:M.EU27_2020.NG.120740.1'
+    when 'soybeans' then 'IMF.RES,PCPS:G001.PSOYB.USD.M' end
+$fn$;
+
+-- A reference in naira per tonne, newest month first: only figures on display, each at the official rate for its own
+-- month, and only months that have both. Mirrors inNaira in src/lib/prices/naira.ts.
+create or replace function private.reference_in_naira(p_series text)
+returns table (month date, price numeric) language sql stable set search_path = ''
+as $fn$
+  select distinct on (n.month) n.month, round(p.price * n.per_euro / case p.currency when 'EUR' then 1 else own.per_euro end, 2)
+  from public.commodity_prices p
+  join public.exchange_rates n on n.currency = 'NGN' and n.month = (p.observed_at at time zone 'UTC')::date
+  left join public.exchange_rates own on own.currency = p.currency and own.month = n.month
+  where p.series_code = p_series and p.is_published and (p.currency = 'EUR' or own.per_euro is not null)
+  order by n.month desc, p.published_at desc
+$fn$;
+
+-- Opens, refreshes or closes the one price alert on a transaction: raised when the reference price has fallen by more
+-- than the threshold since the month the deal was priced. Like a shortfall, nobody can open or close one by hand.
+create or replace function private.recalculate_price_alert(t public.transactions)
+returns void language plpgsql security definer set search_path = ''
+as $fn$
+declare
+  v_series text := private.benchmark_series(t.commodity);
+  v_open public.risk_alerts; v_base record; v_latest record; v_fall numeric; v_moved text; v_why text;
+begin
+  select * into v_open from public.risk_alerts
+    where transaction_id = t.id and kind = 'price_fall' and auto_generated and status = 'open';
+  if t.priced_on is null then
+    if v_open.id is not null then
+      raise exception 'the agreed prices cannot be removed while a price alert is open';
+    end if;
+    return;
+  end if;
+
+  select * into v_latest from private.reference_in_naira(v_series) r limit 1;
+  select * into v_base from private.reference_in_naira(v_series) r where r.month = date_trunc('month', t.priced_on::timestamp)::date;
+  if v_base.month is null or v_latest.month < v_base.month then
+    -- Nothing to compare: the month isn't published yet, or a figure was taken off display.
+    v_why := 'There is no longer a reference price to compare with, so this can''t be measured.';
+  else
+    v_fall := (v_base.price - v_latest.price) / v_base.price * 100;
+    v_moved := format('from %s naira per tonne in %s, when this deal was priced, to %s in %s',
+      to_char(v_base.price, 'FM999,999,999,999,990'), to_char(v_base.month, 'FMMonth YYYY'),
+      to_char(v_latest.price, 'FM999,999,999,999,990'), to_char(v_latest.month, 'FMMonth YYYY'));
+    if (v_base.price - v_latest.price) * 100 > t.price_alert_pct * v_base.price then
+      insert into public.risk_alerts as a
+        (transaction_id, kind, severity, title, detail, is_verified, status, auto_generated, threshold_pct,
+         price_series, base_month, base_price, latest_month, latest_price)
+      values (t.id, 'price_fall', 'medium', 'Market price fall',
+        format('The reference price of %s went %s: a fall of %s%%. This alert was raised because that exceeds the %s%% threshold set for this transaction.',
+               lower(t.commodity), v_moved,
+               trim_scale(round(v_fall, case when round(v_fall, 2) > t.price_alert_pct then 2 else 6 end)), trim_scale(t.price_alert_pct)),
+        true, 'open', true, t.price_alert_pct, v_series, v_base.month, v_base.price, v_latest.month, v_latest.price)
+      on conflict (transaction_id, kind) where auto_generated and status = 'open'::public.alert_status
+      do update set detail = excluded.detail, threshold_pct = excluded.threshold_pct, price_series = excluded.price_series,
+          base_month = excluded.base_month, base_price = excluded.base_price, latest_month = excluded.latest_month,
+          latest_price = excluded.latest_price, updated_at = clock_timestamp()
+        where a.detail is distinct from excluded.detail;
+      return;
+    end if;
+    v_why := concat_ws(' ',
+      case when v_open.threshold_pct <> t.price_alert_pct then
+        format('The alert threshold was changed from %s%% to %s%%.', trim_scale(v_open.threshold_pct), trim_scale(t.price_alert_pct)) end,
+      case when v_latest.month = v_base.month then
+        format('The latest reference price of %s is the one for %s, when this deal was priced, so there is no fall to measure.', lower(t.commodity), to_char(v_base.month, 'FMMonth YYYY'))
+      else format('The reference price of %s went %s, %s.', lower(t.commodity), v_moved,
+        case when v_fall > 0 then format('a fall of %s%%, which is within the %s%% threshold', trim_scale(round(v_fall, 2)), trim_scale(t.price_alert_pct))
+             else 'so it has not fallen' end) end);
+  end if;
+  update public.risk_alerts set status = 'mitigated', updated_at = clock_timestamp(), resolved_at = clock_timestamp(), resolution = v_why,
+      base_month = coalesce(v_base.month, base_month), base_price = coalesce(v_base.price, base_price), threshold_pct = t.price_alert_pct,
+      latest_month = coalesce(v_latest.month, latest_month), latest_price = coalesce(v_latest.price, latest_price)
+    where id = v_open.id;
+end $fn$;
+
+-- After any change to what prices are on display. Each transaction is locked first, so a change of its terms at the
+-- same moment is either seen here or sees the new prices itself. That includes those with no agreed prices yet: they
+-- might be being recorded now.
+create or replace function private.recalculate_price_alerts()
+returns void language plpgsql security definer set search_path = ''
+as $fn$
+declare t public.transactions;
+begin
+  for t in select * from public.transactions order by id for no key update loop
+    perform private.recalculate_price_alert(t);
+  end loop;
+end $fn$;
+
+create or replace function private.price_terms_changed()
+returns trigger language plpgsql security definer set search_path = ''
+as $fn$
+begin
+  if tg_op = 'INSERT' or (new.commodity, new.priced_on, new.price_alert_pct) is distinct from (old.commodity, old.priced_on, old.price_alert_pct) then
+    perform private.recalculate_price_alert(new);
+  end if;
+  return null;
+end $fn$;
+drop trigger if exists trg_price_terms_changed on public.transactions;
+create trigger trg_price_terms_changed after insert or update on public.transactions
+  for each row execute function private.price_terms_changed();
 
 -- ========================= Repayments =========================
 -- The boundary itself, for every role and every code path: repayments are in the transaction's currency,
@@ -830,6 +1075,111 @@ drop trigger if exists trg_guard_recommendation on public.recommendations;
 create trigger trg_guard_recommendation before insert or update or delete on public.recommendations
   for each row execute function private.guard_recommendation();
 
+-- ========================= Milestones =========================
+-- Investors and investees rely on what was agreed, so it is then fixed, and a date can't slip quietly.
+-- Withdraw a wrong one and add another. Completing one takes a published report, for every role: nobody
+-- is told that something happened before it has been verified.
+create or replace function private.guard_milestone()
+returns trigger language plpgsql security definer set search_path = ''
+as $fn$
+declare
+  v_capital numeric;
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'milestones cannot be deleted; withdraw it instead';
+  end if;
+  if tg_op = 'INSERT' then
+    if new.status <> 'pending' then
+      raise exception 'milestones must be created as pending';
+    end if;
+    -- Waits for any change to the capital in progress, so the two are always checked against each other.
+    select capital_deployed into v_capital from public.transactions where id = new.transaction_id for share;
+    if new.target_repaid > v_capital then
+      raise exception 'a repayment milestone cannot be more than the capital deployed';
+    end if;
+    return new;
+  end if;
+
+  if (new.id, new.transaction_id, new.title, new.due_date, new.target_volume, new.target_repaid, new.created_by, new.created_at)
+     is distinct from (old.id, old.transaction_id, old.title, old.due_date, old.target_volume, old.target_repaid, old.created_by, old.created_at) then
+    raise exception 'an agreed milestone cannot be changed; withdraw it and add a new one';
+  end if;
+  if new.status = old.status then
+    if (new.completed_on, new.report_id) is distinct from (old.completed_on, old.report_id) then
+      raise exception 'a completed milestone cannot be changed; reopen it first';
+    end if;
+    return new;
+  end if;
+  if (old.status, new.status) not in (('pending','completed'), ('completed','pending'), ('pending','withdrawn')) then
+    raise exception 'invalid milestone status change: % to %', old.status, new.status;
+  end if;
+  if new.status = 'completed' then
+    if not exists (select 1 from public.monitoring_reports
+                   where id = new.report_id and transaction_id = new.transaction_id and status = 'published') then
+      raise exception 'a milestone is completed by a published report on the same transaction';
+    end if;
+    if new.completed_on > (now() at time zone 'Africa/Lagos')::date then
+      raise exception 'a milestone cannot be completed in the future';
+    end if;
+  end if;
+  new.status_by := (select auth.uid());
+  new.status_at := clock_timestamp();
+  return new;
+end $fn$;
+
+drop trigger if exists trg_guard_milestone on public.milestones;
+create trigger trg_guard_milestone before insert or update or delete on public.milestones
+  for each row execute function private.guard_milestone();
+
+-- ========================= Transaction details =========================
+-- The only way to change what a transaction is. The activity and dates can always be updated. The parties,
+-- goods, unit and capital can be put right only until something rests on them: once a report is published
+-- or a repayment recorded, changing them would rewrite what investors were already shown, or move
+-- it to someone else. No investee or investor can reach this, so neither can end the other's access.
+-- p_seen is the details as they were on screen. If any has changed since, nothing is saved (PT409).
+create or replace function public.update_transaction_details(
+  p_transaction_id uuid, p_investee uuid, p_investor uuid, p_commodity text, p_capital numeric, p_unit text,
+  p_activity text, p_starts_on date, p_ends_on date, p_seen jsonb)
+returns void language plpgsql security definer set search_path = ''
+as $fn$
+declare
+  v_tx public.transactions;
+begin
+  perform private.require_prudent();
+  -- Publications and repayments take the same lock, so neither can slip in between the check and the change.
+  select * into v_tx from public.transactions where id = p_transaction_id for no key update;
+  if not found then
+    raise exception 'transaction not found';
+  end if;
+  if p_seen is distinct from jsonb_build_object(
+       'investee', v_tx.investee_org_id, 'investor', v_tx.investor_org_id, 'commodity', v_tx.commodity,
+       'capital', v_tx.capital_deployed, 'unit', v_tx.unit, 'activity', v_tx.commercial_activity,
+       'starts', v_tx.starts_on, 'ends', v_tx.ends_on) then
+    raise exception 'the transaction changed after it was opened; check it again' using errcode = 'PT409';
+  end if;
+
+  if (p_investee, p_investor, p_commodity, p_capital, p_unit) is distinct from
+     (v_tx.investee_org_id, v_tx.investor_org_id, v_tx.commodity, v_tx.capital_deployed, v_tx.unit) then
+    if exists (select 1 from public.repayments where transaction_id = p_transaction_id)
+       or exists (select 1 from public.monitoring_reports where transaction_id = p_transaction_id and status = 'published') then
+      raise exception 'the parties, goods, unit and capital are fixed once a report is published or a repayment recorded'
+        using errcode = 'PT422';
+    end if;
+    if p_capital is null or p_capital <= 0 or p_capital <> round(p_capital, 2) then
+      raise exception 'capital must be an amount greater than zero, with at most two decimal places';
+    end if;
+    if exists (select 1 from public.milestones
+               where transaction_id = p_transaction_id and status <> 'withdrawn' and target_repaid > p_capital) then
+      raise exception 'a repayment milestone is more than this capital; withdraw it first' using errcode = 'PT412';
+    end if;
+  end if;
+
+  update public.transactions set
+      investee_org_id = p_investee, investor_org_id = p_investor, commodity = p_commodity, capital_deployed = p_capital,
+      unit = p_unit, commercial_activity = p_activity, starts_on = p_starts_on, ends_on = p_ends_on
+    where id = p_transaction_id;
+end $fn$;
+
 -- ========================= Audit log =========================
 -- Written by this trigger, and for evidence access by the function below. The actor always comes from the
 -- verified JWT, never from input.
@@ -889,7 +1239,7 @@ create trigger trg_audit_no_truncate before truncate on public.audit_log
 do $$
 declare t text;
 begin
-  foreach t in array array['repayments','risk_alerts','recommendations','evidence_files','commodity_prices'] loop
+  foreach t in array array['repayments','risk_alerts','recommendations','milestones','evidence_files','commodity_prices','exchange_rates'] loop
     execute format('drop trigger if exists trg_no_truncate on public.%I', t);
     execute format('create trigger trg_no_truncate before truncate on public.%I
                     for each statement execute function private.audit_is_append_only()', t);
@@ -935,7 +1285,7 @@ create trigger trg_guard_price before update or delete on public.commodity_price
   for each row execute function private.guard_price();
 
 -- The only way a price gets in. The server calls it with the service role, after fetching the figures
--- from Eurostat itself: no signed-in user can, not even Prudent, so nobody can submit a price.
+-- from their source itself: no signed-in user can, not even Prudent, so nobody can submit a price.
 -- p_actor is the Prudent user who asked for the update, already checked by the server and again here.
 -- Every attempt is recorded, including one that failed and saved nothing.
 create or replace function public.record_price_update(
@@ -954,33 +1304,34 @@ begin
     lock table public.commodity_prices in share row exclusive mode;  -- one update at a time
     for o in
       select * from jsonb_to_recordset(p_observations) as x(commodity text, series_code text, description text, month date,
-        trade_value numeric(18,2), trade_quantity numeric(18,3), change_pct numeric(14,4), implausible boolean, unusual_move boolean)
+        trade_value numeric(18,2), trade_quantity numeric(18,3), quoted_price numeric(18,4), change_pct numeric(14,4), implausible boolean, unusual_move boolean)
       order by series_code, month
     loop
       v_month := to_char(o.month, 'YYYY-MM');
+      -- Published as it is, or worked out here from the published value and weight.
+      v_price := coalesce(o.quoted_price, round(o.trade_value / (nullif(o.trade_quantity, 0) / 10), 4));
       select * into v_last from public.commodity_prices p
         where p.series_code = o.series_code and p.observed_at = o.month::timestamp at time zone 'UTC'
         order by p.published_at desc limit 1;
-      if v_last.trade_value = o.trade_value and v_last.trade_quantity = o.trade_quantity then
+      if v_last.price = v_price and (v_last.trade_value, v_last.trade_quantity) is not distinct from (o.trade_value, o.trade_quantity) then
         v_unchanged := v_unchanged + 1;
       elsif v_last.published_at >= p_published_at then
         -- Different figures, but not from a newer release. Which is right can't be known, so say so.
         v_problems := v_problems || jsonb_build_object('commodity', o.commodity, 'month', v_month,
           'problem', 'differs from the saved figure without a newer release');
       else
-        -- If a person took this same figure off display, it stays off when Eurostat publishes it again.
+        -- If a person took this same figure off display, it stays off when it is published again.
         select p.withdrawn_at is not null or p.review_decision = 'rejected' into v_off from public.commodity_prices p
           where p.series_code = o.series_code and p.observed_at = o.month::timestamp at time zone 'UTC'
-            and p.trade_value = o.trade_value and p.trade_quantity = o.trade_quantity
+            and p.price = v_price and (p.trade_value, p.trade_quantity) is not distinct from (o.trade_value, o.trade_quantity)
           order by p.published_at desc limit 1;
         insert into public.commodity_prices (commodity, price, currency, unit, source, is_simulated, observed_at,
           series_code, description, source_url, published_at, trade_value, trade_quantity, change_pct, implausible, unusual_move, withdrawn_at)
-        values (o.commodity, round(o.trade_value / (nullif(o.trade_quantity, 0) / 10), 4), 'EUR', 'MT', p_source, false,
+        values (o.commodity, v_price, case when o.quoted_price is null then 'EUR' else 'USD' end, 'MT', p_source, false,
           o.month::timestamp at time zone 'UTC', o.series_code, o.description, p_source_url, p_published_at,
-          o.trade_value, o.trade_quantity, o.change_pct, o.implausible, o.unusual_move, case when v_off then now() end)
-        returning price into v_price;
+          o.trade_value, o.trade_quantity, o.change_pct, o.implausible, o.unusual_move, case when v_off then now() end);
         v_saved := v_saved || jsonb_strip_nulls(jsonb_build_object('commodity', o.commodity, 'series', o.series_code, 'month', v_month,
-          'price', v_price, 'previous', v_last.price, 'change_pct', case when o.unusual_move then o.change_pct end,
+          'price', v_price, 'currency', case when o.quoted_price is null then 'EUR' else 'USD' end, 'previous', v_last.price, 'change_pct', case when o.unusual_move then o.change_pct end,
           'held', nullif(o.implausible, false), 'unusual', nullif(o.unusual_move, false), 'withdrawn', nullif(v_off, false)));
       end if;
     end loop;
@@ -991,6 +1342,48 @@ begin
   insert into public.audit_log (actor_id, actor_role, action, entity_type, metadata)
   values (p_actor, 'authenticated', 'commodity_prices.' || case when p_failure is null then 'updated' else 'update_failed' end,
           'commodity_prices', v_result || jsonb_build_object('executed_as', coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', session_user)));
+  if v_saved <> '[]' then perform private.recalculate_price_alerts(); end if;
+  return v_result;
+end $fn$;
+
+create or replace function private.guard_rate()
+returns trigger language plpgsql set search_path = ''
+as $fn$ begin raise exception 'A saved exchange rate is never changed or deleted'; end $fn$;
+drop trigger if exists trg_guard_rate on public.exchange_rates;
+create trigger trg_guard_rate before update or delete on public.exchange_rates
+  for each row execute function private.guard_rate();
+
+-- The only way an exchange rate gets in, on the same terms as a price.
+create or replace function public.record_exchange_rates(
+  p_actor uuid, p_source text, p_source_url text, p_rates jsonb, p_problems jsonb default '[]', p_failure text default null)
+returns jsonb language plpgsql security definer set search_path = ''
+as $fn$
+declare
+  o record; v_last numeric; v_saved int := 0; v_unchanged int := 0; v_problems jsonb := coalesce(p_problems, '[]'); v_result jsonb;
+begin
+  if not exists (select from public.profiles where id = p_actor and role = 'prudent') then
+    raise exception 'Only Prudent can update exchange rates' using errcode = '42501';
+  end if;
+  if p_failure is null then
+    lock table public.exchange_rates in share row exclusive mode;  -- one update at a time
+    for o in select * from jsonb_to_recordset(p_rates) as x(currency text, month date, per_euro numeric(18,6)) order by currency, month loop
+      select per_euro into v_last from public.exchange_rates where currency = o.currency and month = o.month;
+      if v_last = o.per_euro then
+        v_unchanged := v_unchanged + 1;
+      elsif v_last is not null then
+        v_problems := v_problems || jsonb_build_object('commodity', o.currency, 'month', to_char(o.month, 'YYYY-MM'),
+          'problem', format('is now published as %s. The saved rate, %s, was kept', trim_scale(o.per_euro), trim_scale(v_last)));
+      else
+        insert into public.exchange_rates (currency, month, per_euro, source, source_url) values (o.currency, o.month, o.per_euro, p_source, p_source_url);
+        v_saved := v_saved + 1;
+      end if;
+    end loop;
+  end if;
+  v_result := jsonb_strip_nulls(jsonb_build_object('source', p_source, 'failure', p_failure, 'rates_saved', v_saved, 'unchanged', v_unchanged, 'problems', v_problems));
+  insert into public.audit_log (actor_id, actor_role, action, entity_type, metadata)
+  values (p_actor, 'authenticated', 'commodity_prices.' || case when p_failure is null then 'rates_updated' else 'rates_update_failed' end, 'commodity_prices',
+          v_result || jsonb_build_object('executed_as', coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', session_user)));
+  if v_saved > 0 then perform private.recalculate_price_alerts(); end if;
   return v_result;
 end $fn$;
 
@@ -1018,8 +1411,9 @@ begin
   insert into public.audit_log (actor_id, actor_role, action, entity_type, entity_id, metadata)
   values (p_actor, 'authenticated', 'commodity_prices.' || p_decision, 'commodity_prices', p_price,
           jsonb_strip_nulls(jsonb_build_object('commodity', v.commodity, 'series', v.series_code, 'month', to_char(v.observed_at at time zone 'UTC', 'YYYY-MM'),
-            'price', v.price, 'previous_decision', v.review_decision, 'reason', p_reason,
+            'price', v.price, 'currency', v.currency, 'previous_decision', v.review_decision, 'reason', p_reason,
             'executed_as', coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', session_user))));
+  perform private.recalculate_price_alerts();
 end $fn$;
 
 -- Takes a price off display, or puts it back. A flagged price is accepted or rejected instead. Putting one
@@ -1046,8 +1440,9 @@ begin
   insert into public.audit_log (actor_id, actor_role, action, entity_type, entity_id, metadata)
   values (p_actor, 'authenticated', 'commodity_prices.' || case when p_withdraw then 'withdrawn' else 'reinstated' end, 'commodity_prices', p_price,
           jsonb_build_object('commodity', v.commodity, 'series', v.series_code, 'month', to_char(v.observed_at at time zone 'UTC', 'YYYY-MM'),
-            'price', v.price, 'published_at', v.published_at, 'reason', p_reason,
+            'price', v.price, 'currency', v.currency, 'published_at', v.published_at, 'reason', p_reason,
             'executed_as', coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', session_user)));
+  perform private.recalculate_price_alerts();
 end $fn$;
 
 -- The audit log with names in place of ids, for people to read. It adds nothing and hides nothing.
@@ -1061,7 +1456,13 @@ select a.id, a.created_at, a.actor_role, actor.full_name as actor_name, actor_or
                 record.metadata ->> 'summary', record.metadata ->> 'file_name', record.metadata ->> 'text',
                 record.metadata ->> 'title', record.metadata ->> 'name', record.metadata ->> 'full_name') as record_name,
        t.id as transaction_id, investee.name || ', ' || t.commodity as transaction_name, t.unit as transaction_unit,
-       report_now.id as report_id  -- the report itself, or the one a file belongs to, if it still exists
+       -- When a transaction was given to someone else: the names behind the ids in the entry.
+       case when a.metadata ?| array['investee_org_id', 'investor_org_id'] and not a.metadata ? 'id' then
+         (select jsonb_object_agg(o.id, o.name) from public.organizations o
+          where o.id::text in (a.metadata #>> '{investee_org_id,from}', a.metadata #>> '{investee_org_id,to}',
+                               a.metadata #>> '{investor_org_id,from}', a.metadata #>> '{investor_org_id,to}')) end as party_names,
+       report_now.id as report_id,  -- the report itself, or the one a file belongs to, if it still exists
+       case a.entity_type when 'monitoring_reports' then (record.metadata ->> 'amends_id')::uuid end as amends_id  -- the report it corrects
 from public.audit_log a
 left join public.profiles actor on actor.id = a.actor_id
 left join public.organizations actor_org on actor_org.id = actor.org_id  -- none for Prudent's own staff
@@ -1090,7 +1491,7 @@ left join public.organizations investee on investee.id = t.investee_org_id;
 revoke all on table
   public.organizations, public.profiles, public.transactions, public.milestones,
   public.monitoring_reports, public.evidence_files, public.repayments, public.risk_alerts,
-  public.recommendations, public.commodity_prices, public.audit_log, public.audit_trail
+  public.recommendations, public.commodity_prices, public.exchange_rates, public.audit_log, public.audit_trail
 from anon, authenticated, service_role;
 
 grant usage on schema public to authenticated, service_role;
@@ -1099,7 +1500,7 @@ grant usage on schema public to authenticated, service_role;
 grant select on table
   public.organizations, public.profiles, public.transactions, public.milestones,
   public.monitoring_reports, public.evidence_files, public.repayments, public.risk_alerts,
-  public.recommendations, public.commodity_prices, public.audit_log
+  public.recommendations, public.commodity_prices, public.exchange_rates, public.audit_log
 to authenticated, service_role;
 grant select on public.audit_trail to authenticated;
 
@@ -1107,45 +1508,54 @@ grant select on public.audit_trail to authenticated;
 --   transactions.actual_volume / verified_report_id  -> publish_report()
 --   monitoring_reports.status / verified_* / published_* -> verify/reopen/publish_report()
 --   repayments (any write)                           -> record_repayment() / reverse_repayment()
---   risk_alerts (any write)                          -> recalculate_risk trigger
+--   risk_alerts (any write)                          -> recalculate_risk and recalculate_price_alert
+--   monitoring_reports.amends_id, once set           -> a new report
 --   recommendations.text, or deleting one            -> withdraw it and add another
+--   milestones: what was agreed, or deleting one     -> withdraw it and add another
+--   transactions: parties, goods, unit, capital, activity, dates -> update_transaction_details()
 --   commodity_prices (any write)                     -> record_price_update() / review_price() / set_price_withdrawn(), by the server only
+--   exchange_rates (any write)                       -> record_exchange_rates(), by the server only
 --   audit_log (any write)                            -> write_audit trigger, record_evidence_access() and the price functions
-grant insert (id, name, type), update (name) on public.organizations to authenticated;
+grant insert (id, name, type, sector, location, registration_number, contact_name, contact_email),
+      update (name, sector, location, registration_number, contact_name, contact_email)
+  on public.organizations to authenticated;
 grant insert (id, investee_org_id, investor_org_id, commodity, capital_deployed, expected_volume,
-              unit, deviation_threshold_pct, currency),
-      update (expected_volume, deviation_threshold_pct)
+              unit, deviation_threshold_pct, currency, commercial_activity, starts_on, ends_on),
+      update (expected_volume, deviation_threshold_pct, purchase_price, selling_price, other_costs, priced_on, price_alert_pct)
   on public.transactions to authenticated;
-grant insert (id, transaction_id, title, due_date, status), update (title, due_date, status), delete
+grant insert (id, transaction_id, title, due_date, target_volume, target_repaid),
+      update (status, completed_on, report_id)
   on public.milestones to authenticated;
-grant insert (id, transaction_id, summary, findings, reported_volume),
-      update (summary, findings, reported_volume), delete
+grant insert (id, transaction_id, summary, findings, reported_volume, amends_id, amendment_reason),
+      update (summary, findings, reported_volume, amendment_reason), delete
   on public.monitoring_reports to authenticated;
 grant insert (id, report_id, storage_path, file_name, file_type), delete
   on public.evidence_files to authenticated;
 grant insert (id, transaction_id, report_id, text), update (status) on public.recommendations to authenticated;
 
 -- Service role: seeding users and orgs. It bypasses RLS, so it gets no other table to write to. Prices
--- go through the three functions below, so even this key can't add or change one without an audit entry.
+-- and rates go through the functions below, so even this key can't add or change one without an audit entry.
 grant insert, update on public.organizations, public.profiles to service_role;
 revoke all on function public.record_price_update(uuid, text, text, timestamptz, jsonb, jsonb, text), public.review_price(uuid, uuid, text, text, text),
-  public.set_price_withdrawn(uuid, uuid, boolean, text)
+  public.set_price_withdrawn(uuid, uuid, boolean, text), public.record_exchange_rates(uuid, text, text, jsonb, jsonb, text)
 from public, anon, authenticated;
 grant execute on function public.record_price_update(uuid, text, text, timestamptz, jsonb, jsonb, text), public.review_price(uuid, uuid, text, text, text),
-  public.set_price_withdrawn(uuid, uuid, boolean, text)
+  public.set_price_withdrawn(uuid, uuid, boolean, text), public.record_exchange_rates(uuid, text, text, jsonb, jsonb, text)
 to service_role;
 
 revoke all on function
   public.auth_role(), public.auth_org(), public.can_see_tx(uuid), public.can_see_org(uuid),
   public.verify_report(uuid, timestamptz), public.reopen_report(uuid), public.publish_report(uuid, timestamptz),
   public.record_repayment(uuid, numeric, text, uuid, numeric), public.reverse_repayment(uuid, text, uuid),
-  public.outstanding_principal(public.transactions), public.record_evidence_access(uuid)
+  public.outstanding_principal(public.transactions), public.record_evidence_access(uuid),
+  public.update_transaction_details(uuid, uuid, uuid, text, numeric, text, text, date, date, jsonb)
 from public, anon, service_role;
 grant execute on function
   public.auth_role(), public.auth_org(), public.can_see_tx(uuid), public.can_see_org(uuid),
   public.verify_report(uuid, timestamptz), public.reopen_report(uuid), public.publish_report(uuid, timestamptz),
   public.record_repayment(uuid, numeric, text, uuid, numeric), public.reverse_repayment(uuid, text, uuid),
-  public.outstanding_principal(public.transactions), public.record_evidence_access(uuid)
+  public.outstanding_principal(public.transactions), public.record_evidence_access(uuid),
+  public.update_transaction_details(uuid, uuid, uuid, text, numeric, text, text, date, date, jsonb)
 to authenticated;
 
 -- ========================= Enable RLS =========================
@@ -1159,6 +1569,7 @@ alter table public.repayments        enable row level security;
 alter table public.risk_alerts       enable row level security;
 alter table public.recommendations   enable row level security;
 alter table public.commodity_prices  enable row level security;
+alter table public.exchange_rates    enable row level security;
 alter table public.audit_log         enable row level security;
 
 -- ========================= Policies =========================
@@ -1228,7 +1639,7 @@ drop policy if exists repay_read on public.repayments;
 create policy repay_read on public.repayments for select to authenticated
   using (public.can_see_tx(transaction_id));
 
--- risk_alerts: read only; written by the recalculate_risk trigger. Prudent sees all; others only VERIFIED
+-- risk_alerts: read only; written by recalculate_risk and recalculate_price_alert. Prudent sees all; others only VERIFIED
 -- alerts for their transactions.
 drop policy if exists alerts_read on public.risk_alerts;
 create policy alerts_read on public.risk_alerts for select to authenticated using (
@@ -1251,6 +1662,10 @@ drop policy if exists prices_read on public.commodity_prices;
 create policy prices_read on public.commodity_prices for select to authenticated
   using (public.auth_role() = 'prudent' or (is_published and public.auth_role() is not null));
 drop policy if exists prices_write on public.commodity_prices;
+
+-- exchange_rates: public figures, for anyone with a role here. No policy or grant lets a signed-in user write one.
+drop policy if exists rates_read on public.exchange_rates;
+create policy rates_read on public.exchange_rates for select to authenticated using (public.auth_role() is not null);
 
 -- audit_log: prudent read; nobody writes directly
 drop policy if exists audit_read on public.audit_log;

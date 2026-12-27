@@ -3,9 +3,12 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/access";
-import { canSavePrices, recordPriceReview, recordPriceUpdate, recordPriceWithdrawal } from "@/lib/supabase/price-writer";
+import { canSavePrices, recordPriceReview, recordPriceUpdate, recordPriceWithdrawal, recordRates } from "@/lib/supabase/price-writer";
 import { fetchReferences, REQUEST_URL } from "./eurostat";
-import { SOURCE } from "./references";
+import { fetchImf, IMF_URL } from "./imf";
+import type { Answer } from "./observation";
+import { fetchRates, RATES_PAGE, RATES_SOURCE, type Rates } from "./rates";
+import { SOURCES, type SourceKey } from "./references";
 
 export type UpdateState = { tone: "done" | "problem"; message: string } | null;
 export type ReviewState = { id?: string; reason: string; error?: string; message?: string; done?: string } | null;
@@ -14,41 +17,73 @@ const STALE_SCREEN = "PT409";
 /** The kind of error only. Its message can quote a request header, and so the service-role key. */
 const logFailure = (what: string, error: unknown) => console.error(`${what}:`, error instanceof Error ? error.name : "unknown error");
 const problem = (message: string): UpdateState => ({ tone: "problem", message });
-const NOT_RECORDED = "We couldn't save this update, so nothing was changed. Please try again.";
 const DENIED = "The database refused this server's access, so nothing was changed. Trying again won't help: the service-role key saved on the server needs correcting.";
+const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+/** How one source's part of an update went. Null means the server's own access was refused, which is the same for all of them. */
+type Outcome = { ok: boolean; message: string; /** It couldn't be saved or recorded at all. */ lost?: boolean } | null;
 
 /**
- * Fetches the figures from Eurostat and saves what is new. It takes nothing from the browser: whoever
- * presses the button chooses when to ask, never what is saved.
+ * Asks each source for its figures and saves what is new. It takes nothing from the browser: whoever presses the
+ * button chooses when to ask, never what is saved. One source failing doesn't stop the others.
  */
 export async function updatePrices(): Promise<UpdateState> {
   const viewer = await requireRole("prudent"); // checked with getUser()
   if (!canSavePrices()) return problem("Updates aren't set up on this server, so nothing was changed.");
-  const answer = await fetchReferences();
+  const [rates, eurostat, imf] = await Promise.all([fetchRates(), fetchReferences(), fetchImf()]);
+  const outcomes: NonNullable<Outcome>[] = [];
+  // Rates first, so a new price can be compared in naira as soon as it lands.
+  for (const save of [() => saveRates(viewer.id, rates), () => saveFigures(viewer.id, "eurostat", REQUEST_URL, eurostat), () => saveFigures(viewer.id, "imf", IMF_URL, imf)]) {
+    const outcome = await save();
+    if (!outcome) return problem(DENIED);
+    outcomes.push(outcome);
+  }
+  refresh();
+  if (outcomes.every((outcome) => outcome.lost)) return problem("We couldn't save this update, so nothing was changed. Please try again.");
+  const [money, ...figures] = outcomes;
+  return { tone: outcomes.every((outcome) => outcome.ok) ? "done" : "problem", message: [...figures, money].map((outcome) => outcome.message).join(" ") };
+}
+
+/** Records a source's answer, or that it failed. If the database refuses the answer, the attempt is recorded all the same. */
+async function save<Result>(what: string, record: () => Promise<{ result: Result | null; error: { denied: boolean } | null }>, recordRefusal: () => Promise<unknown>, answered: boolean): Promise<{ result: Result } | Outcome> {
+  const notSaved = { ok: false, lost: true, message: `We couldn't save this update from ${what}, so none of its figures were changed. Please try again.` };
   try {
-    const { result, error } = await recordPriceUpdate(viewer.id, SOURCE, REQUEST_URL, answer);
-    if (error?.denied) return problem(DENIED);
-    if (error || !result) {
-      // The database refused the figures. Record the attempt all the same.
-      if (answer.ok) await recordPriceUpdate(viewer.id, SOURCE, REQUEST_URL, { ok: false, failure: "invalid", reason: "The database refused the figures." });
-      refresh();
-      return problem(NOT_RECORDED);
-    }
-    refresh();
-    if (!answer.ok) return problem(`${answer.reason} Nothing was changed.`);
-    const { saved, problems } = result;
-    const held = saved.filter((s) => s.held).length, unusual = saved.filter((s) => s.unusual).length, off = saved.filter((s) => s.withdrawn).length;
-    const parts = [
-      saved.length === 0 ? "Already up to date with Eurostat." : `${saved.length} ${saved.length === 1 ? "figure" : "figures"} saved.`,
-      held > 0 && `${held} held for review.`, unusual > 0 && `${unusual} flagged as an unusual change.`,
-      off > 0 && `${off} kept off display, because someone withdrew or rejected the same figure before.`,
-      problems.length > 0 && `Some figures couldn't be used: ${[...new Set(problems.map((p) => p.commodity))].join(", ")}. The history below says why.`,
-    ];
-    return { tone: problems.length ? "problem" : "done", message: parts.filter(Boolean).join(" ") };
+    const { result, error } = await record();
+    if (error?.denied) return null;
+    if (!error && result) return { result };
+    if (answered) await recordRefusal();
   } catch (error) {
     logFailure("Price update not recorded", error);
-    return problem(NOT_RECORDED);
   }
+  return notSaved;
+}
+const REFUSED = { ok: false, failure: "invalid", reason: "The database refused the figures." } as const;
+
+async function saveFigures(actor: string, source: SourceKey, url: string, answer: Answer): Promise<Outcome> {
+  const { name, saved: credit } = SOURCES[source];
+  const outcome = await save(name === "IMF" ? "the IMF" : name, () => recordPriceUpdate(actor, credit, url, answer), () => recordPriceUpdate(actor, credit, url, REFUSED), answer.ok);
+  if (!outcome || !("result" in outcome)) return outcome;
+  if (!answer.ok) return { ok: false, message: `${answer.reason} No ${name} figure was changed.` };
+  const { saved, problems } = outcome.result;
+  const held = saved.filter((s) => s.held).length, unusual = saved.filter((s) => s.unusual).length, off = saved.filter((s) => s.withdrawn).length;
+  const parts = [
+    saved.length === 0 ? "already up to date." : `${count(saved.length, "figure")} saved.`,
+    held > 0 && `${held} held for review.`, unusual > 0 && `${unusual} flagged as an unusual change.`,
+    off > 0 && `${off} kept off display, because someone withdrew or rejected the same figure before.`,
+    problems.length > 0 && `Some figures couldn't be used: ${[...new Set(problems.map((p) => p.commodity))].join(", ")}. The history below says why.`,
+  ];
+  return { ok: problems.length === 0, message: `${name}: ${parts.filter(Boolean).join(" ")}` };
+}
+
+async function saveRates(actor: string, answer: Rates): Promise<Outcome> {
+  const outcome = await save("the European Commission", () => recordRates(actor, RATES_SOURCE, RATES_PAGE, answer), () => recordRates(actor, RATES_SOURCE, RATES_PAGE, REFUSED), answer.ok);
+  if (!outcome || !("result" in outcome)) return outcome;
+  if (!answer.ok) return { ok: false, message: `${answer.reason} No exchange rate was changed.` };
+  const { rates_saved: saved, problems } = outcome.result;
+  return {
+    ok: problems.length === 0,
+    message: `Exchange rates: ${saved === 0 ? "already up to date." : `${count(saved, "monthly rate")} saved.`}${problems.length > 0 ? " Some couldn't be used. The history below says why." : ""}`,
+  };
 }
 
 const review = z.object({ id: z.guid(), from: z.enum(["", "accepted", "rejected"]), decision: z.enum(["accepted", "rejected"]) });

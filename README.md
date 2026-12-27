@@ -48,15 +48,46 @@ Prudent staff land on `/prudent`, investors on `/investor` and investees on `/in
 ## Transactions
 
 Every amount is worked out from stored records by `src/lib/calculations.ts`; no total is saved.
-The verified volume comes only from a published report. A transaction's investee, investor,
-commodity, amount and unit are fixed when it is created: the database grants no way to change them.
-It also refuses, for every role, a transaction whose investor is not an investor organisation or
-whose investee is not an investee.
+The verified volume comes only from a published report. The database refuses, for every role, a
+transaction whose investor is not an investor organisation or whose investee is not an investee.
+
+A transaction also says what the capital is for (its commercial activity) and when it starts and ends.
+`update_transaction_details()` is the only way to change any of this, and only Prudent can call it:
+
+- **The activity and dates** can be updated at any time.
+- **The investee, investor, commodity, amount and unit** can be corrected until a report is published or a
+  repayment recorded. After that they are fixed, because investors have been shown figures that rest on them.
+- **Nobody's change is overwritten.** If a colleague has saved something since the form was opened, the
+  database refuses.
+
+## Milestones
+
+What was agreed for a transaction, and by when. Prudent adds them. The transaction's investor and investee
+see each one and how it stands: met, upcoming, overdue or withdrawn.
+
+- **A target is measured, never ticked off.** A milestone can ask for a verified volume, or for a total
+  repaid. Whether it is met follows from the published reports and recorded repayments, so reversing a
+  repayment can undo it.
+- **Any other milestone needs evidence.** It is completed by naming the published report that confirms it.
+- **What was agreed can't be reworded, moved or deleted.** A wrong one is withdrawn, stays on the page as
+  withdrawn, and a new one is added. A completion made by mistake can be reopened. Each step is audited.
+
+## Investee businesses
+
+`/prudent/investees` lists the financed businesses. Prudent adds them and keeps their profiles: sector,
+location, registration number and contact. The business and its investors can read the profile. Creating a
+login is still done by a script.
 
 ## Monitoring reports
 
 A report moves one way: **draft**, **verified**, **published**. A verified report can go back to
-draft. A published one can never change; a correction is a new report.
+draft. A published one can never change.
+
+- **A correction is an amendment**: a new report that names the one it corrects and says why. It goes through
+  the same steps. Once it is published, each report links to the other, for every party. A report can be amended
+  once; after that the amendment can be amended.
+- **An amendment can't undo a newer measurement.** Correcting January's report after February's was published
+  leaves February's volume in place.
 
 - **Reported and verified volumes are separate.** A report's figure stays on the report, visible only
   to Prudent, until publication. The transaction's verified volume is the only one investors see.
@@ -102,13 +133,16 @@ database stores and adds exact decimals.
 
 ## Risk alerts
 
+There are two kinds, a procurement shortfall and a [fall in the market price](#prices-profit-and-price-exposure).
+The rules below hold for both.
+
 A shortfall is `(expected - verified) / expected x 100`. An alert is open while that is above the
 transaction's threshold. It measures goods, not money: repayments never change an alert, and
 publishing a report never changes exposure.
 
 - **Only published measurements count.** The alert is recalculated by a trigger in the same database
   transaction as the publication, or the change of threshold or expected volume, that affects it.
-- **A transaction has at most one open alert.** Publishing again refreshes it.
+- **A transaction has at most one open alert of each kind.** A newer figure refreshes it.
 - **An alert closes only when the figures do**, and says why. Nobody can close one by hand, and an
   expected volume can't be removed while its alert is open.
 - **Alerts are history.** None can be deleted, and a closed one can't be changed. A new shortfall raises
@@ -120,14 +154,31 @@ A recommendation follows from one published report, so it can't reveal a draft's
 transaction's investor and investee see it at once. Its wording is then fixed. Its status moves from
 open to in progress to done, and can be reopened; withdrawing is final.
 
+## Prices, profit and price exposure
+
+Prudent can record what a deal's goods are bought and sold for, other costs per unit, the day the prices were
+agreed, and how large a market fall should raise an alert. Everyone in the transaction then sees:
+
+- **The agreed prices beside the market's**, in naira.
+- **An estimated profit and margin on the verified goods**, at the projected selling price and at the market's.
+  Until something is verified it uses the expected volume, and says so.
+- **Price exposure:** what the verified goods would fetch at the market price, against the principal still owed, and
+  how far the price could fall before they are worth less. Overviews add this up by commodity.
+- **An alert when the market price, in naira, has fallen by more than the threshold** since the month the deal was
+  priced. The database raises and settles it, as it does for a shortfall.
+
+These are estimates. They never change exposure, repayments or a verified volume. Lithium has no comparable published
+price, so its deals show the planned margin only.
+
 ## Market references
 
-Monthly EU import values for sesame, soybeans and lithium carbonate, from Eurostat. They are averages from
-customs records, not market prices, and no calculation uses them. Details, limits and the exact request
-are in [docs/commodity-prices.md](docs/commodity-prices.md).
+Monthly figures from three official sources: EU import values for sesame, soybeans and lithium carbonate
+(Eurostat), the world soybean price (IMF), and the euro's rate against the naira and the dollar (European
+Commission). None is a Nigerian market price. Details, limits and the exact requests are in
+[docs/commodity-prices.md](docs/commodity-prices.md).
 
-- **Only the server can save a price.** A Prudent user asks for an update; the server fetches the figures
-  and saves them with the service-role key, through a database function that records who asked. That key
+- **Only the server can save a price.** A Prudent user asks for an update; the server asks the three sources
+  and saves their figures with the service-role key, through a database function that records who asked. That key
   is used in one file, `src/lib/supabase/price-writer.ts`.
 - **Nothing is made up, changed or deleted.** A figure outside the expected range is held for a person to
   review. A large change is flagged. Revisions are kept beside the originals, and failed updates are recorded.
@@ -151,9 +202,12 @@ market prices the server passes on the person it verified, and the database chec
 ## Investor and investee portals
 
 `/investor` and `/investee` are read-only views of the same records: totals, open alerts, transactions,
-published reports with their evidence, repayments and reversals, recommendations and history. Row-level
-security decides what they contain. Someone else's transaction, an unpublished report and an address
-that doesn't exist all get the same "not found". An investee isn't told who their investor is.
+milestones, published reports with their evidence, repayments and reversals, recommendations and history.
+Row-level security decides what they contain. Someone else's transaction, an unpublished report and an
+address that doesn't exist all get the same "not found".
+
+An investee sees which investor can read each of its transactions, by name only. Neither side can change
+that: the investee's account has no way to end the investor's access, on the page or in the database.
 
 ## Tests
 
@@ -200,7 +254,5 @@ See also the limits of [financial operations](docs/financial-operations.md) and 
   it until it expires (one hour by default), still limited by row-level security to what that user
   could see. Sessions on other devices stay signed in. To shorten the window, lower the JWT expiry
   in Supabase. See [Supabase's sign-out guide](https://supabase.com/docs/guides/auth/signout).
-- **Market references are import averages, not market prices**, and the lithium one is not comparable with
-  ore. See [their limits](docs/commodity-prices.md#limits).
-- **Milestones have a table but no screen.** The brief makes them optional.
+- **No market reference is a Nigerian market price**, and the lithium one is not comparable with ore. See [their limits](docs/commodity-prices.md#limits).
 - **There is no rate limit of our own.** Supabase limits sign-in attempts.

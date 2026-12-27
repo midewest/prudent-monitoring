@@ -8,7 +8,8 @@ import { HOME_PATH, type Role } from "@/lib/auth/roles";
 
 const LINKS: Record<Role, NavLink[]> = {
   prudent: [
-    { href: "/prudent", label: "Overview", icon: "portfolio" }, { href: "/prudent/prices", label: "Market references", icon: "market" },
+    { href: "/prudent", label: "Overview", icon: "portfolio" }, { href: "/prudent/investees", label: "Investees", icon: "investees" },
+    { href: "/prudent/prices", label: "Market references", icon: "market" },
     { href: "/prudent/audit", label: "Audit trail", icon: "audit" },
   ],
   investor: [{ href: "/investor", label: "Portfolio", icon: "portfolio" }],

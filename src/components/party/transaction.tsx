@@ -1,5 +1,8 @@
 import { notFound } from "next/navigation";
+import { amendmentLabel } from "@/components/amendment-notice";
+import { DealPrices } from "@/components/deal-prices";
 import { MarketReferencePanel } from "@/components/market-reference";
+import { MilestonesPanel } from "@/components/milestones";
 import { PageHeader } from "@/components/page-header";
 import { Columns, Panel, Quiet } from "@/components/panel";
 import { Position } from "@/components/position";
@@ -9,10 +12,14 @@ import { RepaymentHistory } from "@/components/repayment-history";
 import { RiskAlerts } from "@/components/risk-alerts";
 import { Table, Td, Th, Tr } from "@/components/table";
 import { TextLink } from "@/components/text-link";
+import { InvesteeFacts, TransactionFacts, WhoHasAccess } from "@/components/transaction-facts";
 import { Timeline } from "@/components/timeline";
 import { listAlerts } from "@/lib/alerts/data";
-import { formatDate, formatPercent, formatVolume } from "@/lib/format";
+import { formatDate, formatVolume } from "@/lib/format";
 import { transactionHistory } from "@/lib/history";
+import { listMilestones } from "@/lib/milestones/data";
+import { getMarkets } from "@/lib/prices/data";
+import { marketFor } from "@/lib/prices/deal";
 import { listRecommendations } from "@/lib/recommendations/data";
 import { listReports } from "@/lib/reports/data";
 import { getTransaction } from "@/lib/transactions/data";
@@ -22,16 +29,17 @@ import type { Party } from "./overview";
 export async function PartyTransaction({ role, id }: { role: Party; id: string }) {
   const transaction = await getTransaction(id);
   if (!transaction) notFound();
-  const [reports, alerts, recommendations] = await Promise.all([
-    listReports(transaction.id), listAlerts({ transactionId: transaction.id }), listRecommendations({ transaction_id: transaction.id }),
+  const [reports, alerts, recommendations, milestones, markets] = await Promise.all([
+    listReports(transaction.id), listAlerts({ transactionId: transaction.id }), listRecommendations({ transaction_id: transaction.id }), listMilestones([transaction]),
+    getMarkets([transaction.commodity]),
   ]);
 
-  const { investee, commodity, unit } = transaction;
-  const own = role === "investee";
+  const { investee, investor, commodity, unit } = transaction;
+  const own = role === "investee", market = marketFor(markets, commodity);
   return (
     <>
       <PageHeader back={{ href: `/${role}`, label: own ? "Your transactions" : "Your portfolio" }} title={own ? commodity : investee.name}>
-        {own ? undefined : commodity}
+        {own ? `Financed by ${investor.name}` : commodity}
       </PageHeader>
       <div className="mt-7 grid gap-6 lg:grid-cols-2">
         <Position deployed={transaction.capitalDeployed} repaid={transaction.repaid} outstanding={transaction.outstanding} received={own} />
@@ -41,12 +49,11 @@ export async function PartyTransaction({ role, id }: { role: Party; id: string }
         main={(
           <>
             <RiskAlerts
-              alerts={alerts}
-              none={transaction.expectedVolume === null
-                ? "No expected volume is set, so shortfalls aren't monitored."
-                : `No alert is open. One is raised when verified procurement falls more than ${formatPercent(transaction.thresholdPct)} short of the expected volume.`}
+              alerts={alerts} transaction={transaction}
               source={(alert) => <TextLink href={`/${role}/reports/${alert.reportId}`}>See the report</TextLink>}
             />
+            <MilestonesPanel transaction={transaction} milestones={milestones} reports={`/${role}/reports`} />
+            <DealPrices transaction={transaction} market={market} />
             <Panel title="Repayments" flush><RepaymentHistory transaction={transaction} /></Panel>
             <Panel title="Monitoring reports" flush>
               {reports.length === 0
@@ -57,7 +64,10 @@ export async function PartyTransaction({ role, id }: { role: Party; id: string }
                     <tbody>
                       {reports.map((report) => (
                         <Tr key={report.id}>
-                          <Td fill><TextLink href={`/${role}/reports/${report.id}`} className="block truncate font-medium">{report.summary || "No summary"}</TextLink></Td>
+                          <Td fill>
+                            <TextLink href={`/${role}/reports/${report.id}`} className="block truncate font-medium">{report.summary || "No summary"}</TextLink>
+                            <span className="block text-muted-foreground empty:hidden">{amendmentLabel(report, reports)}</span>
+                          </Td>
                           <Td amount label="Verified volume">
                             <span>
                               {report.reportedVolume === null ? "Not measured" : formatVolume(report.reportedVolume, unit)}
@@ -73,7 +83,7 @@ export async function PartyTransaction({ role, id }: { role: Party; id: string }
             </Panel>
             <Panel title="History">
               <Timeline
-                items={transactionHistory({ transaction, reports, alerts, recommendations }).map(({ text, reportId, ...event }) => ({
+                items={transactionHistory({ transaction, reports, alerts, recommendations, milestones }).map(({ text, reportId, ...event }) => ({
                   ...event, record: reportId ? <TextLink href={`/${role}/reports/${reportId}`}>{text}</TextLink> : text,
                 }))}
               />
@@ -87,7 +97,10 @@ export async function PartyTransaction({ role, id }: { role: Party; id: string }
                 ? <Quiet>Prudent hasn&apos;t made any recommendations.</Quiet>
                 : <RecommendationList items={recommendations} reports={`/${role}/reports`} />}
             </Panel>
-            <MarketReferencePanel commodity={commodity} />
+            {own && <WhoHasAccess investor={investor.name} />}
+            <TransactionFacts transaction={transaction} />
+            <InvesteeFacts investee={investee} title={own ? "Your profile" : `About ${investee.name}`} />
+            <MarketReferencePanel commodity={commodity} market={market} />
           </>
         )}
       />

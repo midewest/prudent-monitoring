@@ -4,7 +4,7 @@ import { MODES, ORGS, SEEDED_REPORT, TX, TestDb, USERS, publishVolume, type Who 
 
 const TABLES = [
   "organizations", "profiles", "transactions", "milestones", "monitoring_reports", "evidence_files",
-  "repayments", "risk_alerts", "recommendations", "commodity_prices", "audit_log",
+  "repayments", "risk_alerts", "recommendations", "commodity_prices", "exchange_rates", "audit_log",
 ];
 
 describe.each(MODES)("access control ($mode)", ({ autoExpose }) => {
@@ -23,8 +23,9 @@ describe.each(MODES)("access control ($mode)", ({ autoExpose }) => {
       (select count(*)::int from public.transactions) tx,
       (select count(*)::int from public.repayments) repayments,
       (select count(*)::int from public.monitoring_reports) reports,
-      (select count(*)::int from public.risk_alerts) alerts`);
-    expect(counts).toEqual({ orgs: 5, tx: 3, repayments: 2, reports: 1, alerts: 1 });
+      (select count(*)::int from public.risk_alerts) alerts,
+      (select count(*)::int from public.milestones) milestones`);
+    expect(counts).toEqual({ orgs: 5, tx: 3, repayments: 2, reports: 1, alerts: 1, milestones: 11 });
   });
 
   describe("table grants", () => {
@@ -56,7 +57,8 @@ describe.each(MODES)("access control ($mode)", ({ autoExpose }) => {
         `record_repayment('${TX.alpha}', 1, 'NGN', gen_random_uuid(), 1)`, `reverse_repayment('${TX.alpha}', 'x', gen_random_uuid())`, "outstanding_principal(null)",
         `record_evidence_access('${TX.alpha}')`, "orphaned_evidence()", "record_evidence_cleanup(array['x'])",
         `record_price_update('${USERS.prudent}', 'x', 'x', now(), '[]')`, `review_price('${USERS.prudent}', '${TX.alpha}', null, 'accepted', 'x')`,
-        `set_price_withdrawn('${USERS.prudent}', '${TX.alpha}', true, 'x')`,
+        `set_price_withdrawn('${USERS.prudent}', '${TX.alpha}', true, 'x')`, `record_exchange_rates('${USERS.prudent}', 'x', 'x', '[]')`,
+        `update_transaction_details('${TX.alpha}', '${ORGS.alpha}', '${ORGS.investorA}', 'x', 1, 'MT', null, null, null, '{}')`,
       ]) await expect(db.as("anon", `select public.${call}`), call).rejects.toThrow(/permission denied/);
       await expect(db.as("prudent", "select private.require_prudent()")).rejects.toThrow(/permission denied/);
       await expect(db.as("prudent", `select private.lock_report('${SEEDED_REPORT}', 'published', now(), 'x')`)).rejects.toThrow(/permission denied/);
@@ -100,7 +102,7 @@ describe.each(MODES)("access control ($mode)", ({ autoExpose }) => {
           `insert into public.organizations (name, type) values ('x', 'investor')`,
           `insert into public.transactions (investee_org_id, investor_org_id, commodity, capital_deployed) values ('${ORGS.alpha}', '${ORGS.investorA}', 'x', 1)`,
           `insert into public.monitoring_reports (transaction_id) values ('${TX.alpha}')`,
-          `insert into public.milestones (transaction_id, title) values ('${TX.alpha}', 'x')`,
+          `insert into public.milestones (transaction_id, title, due_date) values ('${TX.alpha}', 'x', now())`,
           `insert into public.recommendations (transaction_id, report_id, text) values ('${TX.alpha}', '${SEEDED_REPORT}', 'x')`,
           "update public.risk_alerts set status = 'mitigated'",
           `insert into public.commodity_prices (commodity, price, currency, unit, source, observed_at) values ('x', 1, 'USD', 'MT', 'x', now())`,
@@ -126,7 +128,7 @@ describe.each(MODES)("access control ($mode)", ({ autoExpose }) => {
     it("no one sees an unrelated organisation", async () => {
       expect(await names("investorA", orgs)).toEqual(["Alpha Commodities", "Horizon Trading", "Investor A"]);
       expect(await names("investorB", orgs)).toEqual(["Investor B", "Meridian Minerals"]);
-      expect(await names("alpha", orgs)).toEqual(["Alpha Commodities"]);
+      expect(await names("alpha", orgs)).toEqual(["Alpha Commodities", "Investor A"]);
       expect(await names("noProfile", orgs)).toEqual([]);
       expect(await names("prudent", orgs)).toHaveLength(5);
     });

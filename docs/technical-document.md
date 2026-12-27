@@ -1,6 +1,6 @@
 # Prudent Monitoring: technical document
 
-26 December 2026. Live app: <https://prudent-monitoring-indol.vercel.app>
+27 December 2026. Live app: <https://prudent-monitoring-indol.vercel.app>
 
 ## What it is
 
@@ -9,9 +9,9 @@ Investors and investees get read-only views of the verified picture and nothing 
 
 | Role | Can do |
 |---|---|
-| Prudent | Create and assign transactions, draft, verify and publish reports, upload evidence, record and reverse repayments, set recommendations, update market references, read the audit trail |
-| Investor | Read their own transactions, published reports and evidence, repayments, alerts and history |
-| Investee | The same for their own transactions, without learning who the investor is |
+| Prudent | Keep investee profiles, create, assign and correct transactions, agree milestones, draft, verify, publish and amend reports, upload evidence, record and reverse repayments, set recommendations, record agreed prices, update market data, read the audit trail |
+| Investor | Read their own transactions, milestones, published reports and evidence, repayments, alerts, estimated profit, price exposure and history |
+| Investee | The same for their own transactions, and which investor has access to them. They can't end that access |
 
 ## Stack
 
@@ -32,14 +32,20 @@ Investors and investees get read-only views of the verified picture and nothing 
   saves the change and its audit entry together, or neither.
 - **The database enforces the rules for every role**, including its owner's ordinary queries: published
   reports can't change, repayments can't be edited or exceed the capital, the audit log can't be altered.
+- **Milestones are measured, not ticked off.** A volume or repayment target is met when the verified figures
+  reach it. Any other is completed by naming the published report that confirms it.
 - **Money is computed, not stored.** Outstanding exposure is capital less repayments, worked out each time.
-- **Alerts are raised by the database** when a published volume or a changed threshold calls for one, and
-  each states its own arithmetic.
+- **Alerts are raised by the database**, for a procurement shortfall or a fall in the market price, and each
+  states its own arithmetic.
+- **A published report is corrected by an amendment**, which names the original and says why. Both stay, and link to
+  each other. An amendment to an old report can't replace a newer measurement.
+- **Profit and price exposure are estimates**, worked out from the agreed prices, the verified volume and the latest
+  market figure in naira. They are labelled as estimates and change no record.
 - **Evidence files never have a shareable link.** The app's server checks access on every visit, records
   it, and sends the file itself.
 
 Tables: `organizations`, `profiles`, `transactions`, `milestones`, `monitoring_reports`, `evidence_files`,
-`repayments`, `risk_alerts`, `recommendations`, `commodity_prices`, `audit_log`.
+`repayments`, `risk_alerts`, `recommendations`, `commodity_prices`, `exchange_rates`, `audit_log`.
 
 ## Interface
 
@@ -59,12 +65,14 @@ with an icon or words.
 |---|---|
 | Supabase Auth | Email and password sign-in, session cookies renewed on the server |
 | Supabase Storage | Private evidence bucket, with type and size limits |
-| Eurostat Comext (`DS-045409`) | The real commodity reference: monthly EU import unit values for sesame, soybeans and lithium carbonate. Free to reuse with credit |
+| Eurostat Comext (`DS-045409`) | Monthly EU import unit values for sesame, soybeans and lithium carbonate. Free to reuse with credit |
+| IMF Primary Commodity Prices | The monthly world soybean price in US dollars. Commercial reuse needs the IMF's permission |
+| European Commission, InforEuro | Official monthly exchange rates, to put both in naira. Free to reuse with credit |
 | Vercel | Hosting |
 
-The commodity figures are averages from customs records. They are shown for information and feed no
-calculation. A figure outside its expected range is held for a person; a large move is flagged. Details
-in [commodity-prices.md](commodity-prices.md).
+Each commodity is compared with one reference at most: sesame with Eurostat's Nigerian-origin value, soybeans with
+the IMF's price, and lithium with none, because carbonate isn't ore. A figure outside its expected range is held for
+a person; a large move is flagged. Details in [commodity-prices.md](commodity-prices.md).
 
 ## AI tools used
 
@@ -77,12 +85,12 @@ The owner made the decisions and typed every password and secret key.
 
 ## Actual hours
 
-About **22 hours of active AI-assisted working time** from 24 to 26 December, counted from session
+About **26 hours of active AI-assisted working time** from 24 to 27 December, counted from session
 logs, ignoring gaps over 10 minutes. It is an estimate: time in the Supabase and Vercel dashboards and with
 the second assistant isn't counted. It includes work on a tool for applying database changes that was
 later set aside and isn't part of this repository.
 
-The repository's history was committed at the end, on 26 December, so commit times don't show the order
+The repository's history was committed at the end, on 26 and 27 December, so commit times don't show the order
 or length of the work.
 
 ## Trade-offs
@@ -90,21 +98,22 @@ or length of the work.
 | Decision | Gained | Cost |
 |---|---|---|
 | Rules in the database, not only in the app | They hold whatever calls the database | A lot of SQL, and changes to live need care |
-| Records are reversed or superseded, never edited | A history that can be trusted | A wrong transaction term can't be corrected yet |
+| Records are reversed or superseded, never edited | A history that can be trusted | A transaction's parties and capital can be corrected only until a report is published or a repayment recorded |
 | Writes tested offline, not on live | No permanent test records in the real project | The first real upload is the first meeting with real Storage |
-| Official import values as the price reference | Real, free, citable, reusable | Monthly, weeks late, and not Nigerian market prices |
+| Official statistics as the market price | Real, free, citable, and the same for everyone | Monthly, weeks late, and not Nigerian market prices |
+| Price alerts compare naira prices | They match what the deal is worth in its own currency | A stronger naira can raise one while the world price is steady |
 | Price updates on a button press | A person sees each result | Figures can go stale if nobody presses it |
 | 4 MB per evidence file | Fits Vercel's request limit | Large scans must be reduced first |
-| No milestones screen | Time for the required flows | Optional in the brief; the table exists |
+| An agreed milestone can't be reworded or moved | A date can't slip quietly | A typing mistake means withdrawing it and adding another |
 
 ## Testing
 
 | What | How | Result |
 |---|---|---|
-| Calculations, access rules, actions and page queries | Offline, against the project's real SQL | 587 of 587 |
-| Simultaneous repayments, reversals, sign-offs, alerts and price updates | PostgreSQL in Docker | 29 of 29 |
+| Calculations, access rules, actions and page queries | Offline, against the project's real SQL | 785 of 785 |
+| Simultaneous repayments, reversals, sign-offs, corrections, alerts and price updates | PostgreSQL in Docker | 39 of 39 |
 | Types, lint, production build | `tsc`, ESLint, `next build` | Pass |
-| Whether the tests notice a broken rule | Safeguards broken on purpose, 101 in all | All noticed, one only with its twin guard also removed |
+| Whether the tests notice a broken rule | Safeguards broken on purpose, 131 in all | All noticed, one only with its twin guard also removed |
 
 ## Known limitations
 
@@ -112,11 +121,10 @@ or length of the work.
 - **No multi-factor sign-in and no rate limit of our own.** Supabase limits sign-in attempts.
 - **Signing out ends the session in the app**, but a copied access token works against Supabase's API until
   it expires, within an hour by default, and only for what that user may see.
-- **No screen for managing users or organisations.** They are created by a script.
+- **No screen for logins or investor organisations.** They are created by a script. Investee businesses have one.
 - **It records money, it doesn't move it.** Nothing is checked against a bank, and a repayment has no
   field for the bank's date or reference.
 - **Principal only, in naira.** No interest, fees or other currencies.
-- **A transaction's parties, commodity and capital can't be corrected** after it is created.
 - **No notifications.** Alerts are seen on signing in.
 
 More in [financial-operations.md](financial-operations.md), [hardening-checklist.md](hardening-checklist.md)
@@ -127,9 +135,9 @@ and [assessment-readiness.md](assessment-readiness.md).
 1. **Separate environments:** a staging Supabase project, and automated tests on every push.
 2. **Accounts:** invitations, per-person passwords, multi-factor sign-in, and a screen to add and remove
    users.
-3. **Control:** a second approver for publishing and repayments, and a correction flow for transaction terms.
+3. **Control:** a second approver for publishing and repayments.
 4. **Operations:** point-in-time recovery, tested restores, error and uptime monitoring, rate limiting.
-5. **Product:** bank references, interest and fees, milestones, email alerts, a scheduled price update and a
-   local market price source.
+5. **Product:** bank references, interest and fees, email alerts, a scheduled price update, a local market price
+   source, and the IMF's permission to use its prices commercially.
 6. **Compliance:** a data protection review (Nigeria Data Protection Act), retention periods, and an
    independent security test.

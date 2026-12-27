@@ -15,6 +15,7 @@ const icon = (drawing: ReactNode) =>
   };
 
 export const PortfolioIcon = icon(<><rect x="3.5" y="3.5" width="7" height="9" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="5" rx="1.5" /><rect x="13.5" y="11.5" width="7" height="9" rx="1.5" /><rect x="3.5" y="15.5" width="7" height="5" rx="1.5" /></>);
+export const InvesteesIcon = icon(<><path d="M4.5 10.5v8a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-8" /><path d="M5 3.5h14l1.5 4.7a2.8 2.8 0 0 1-5.6.3 2.9 2.9 0 0 1-5.8 0 2.8 2.8 0 0 1-5.6-.3Z" /><path d="M9.5 20.5v-5h5v5" /></>);
 export const MarketIcon = icon(<><path d="M3.5 3.5v15a2 2 0 0 0 2 2h15" /><path d="m7.5 14.5 3.5-4 3 2.5 5.5-6.5" /></>);
 export const AuditIcon = icon(<><path d="M9 6h11.5M9 12h11.5M9 18h11.5" /><path d="M4 6h.01M4 12h.01M4 18h.01" strokeWidth="2.5" /></>);
 export const SignOutIcon = icon(<><path d="M9.5 20.5h-4a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2h4" /><path d="m15.5 16.5 4.5-4.5-4.5-4.5M20 12H9.5" /></>);

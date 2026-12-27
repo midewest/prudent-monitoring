@@ -2,9 +2,10 @@ import type { ReactNode } from "react";
 import { AlertIcon } from "@/components/icons";
 import { Panel, Quiet } from "@/components/panel";
 import { TextLink } from "@/components/text-link";
-import { formatChange, formatDate, formatMoney, formatMonth } from "@/lib/format";
-import { getMarketReference, type Figure, type MarketReference } from "@/lib/prices/data";
-import { SOURCE } from "@/lib/prices/references";
+import { formatChange, formatDate, formatEstimate, formatMoney, formatMonth } from "@/lib/format";
+import { getMarketReferences, type Figure, type MarketReference } from "@/lib/prices/data";
+import type { Market } from "@/lib/prices/deal";
+import { SOURCES } from "@/lib/prices/references";
 
 const AGE = {
   current: "Current. This is a monthly figure, not a live price.",
@@ -23,21 +24,25 @@ const review = ({ change, unusual, implausible, decision }: Figure) => {
   return `${what} ${decision === "accepted" ? "Prudent has reviewed this figure." : "Prudent hasn't reviewed this figure yet."}`;
 };
 
-/** One reference in full. It says what the figure is and isn't before anyone can mistake it for a valuation. */
-export function MarketReferenceDetails({ market, chart }: { market: MarketReference; chart?: ReactNode }) {
-  if (market.status === "none") return <Quiet>There is no market reference for {market.commodity}.</Quiet>;
-  const { reference } = market;
-  if (market.status === "unavailable") return <Quiet>The market reference couldn&apos;t be loaded just now. Nothing else on this page is affected.</Quiet>;
-  if (market.status === "empty") return <><p className="text-sm">{reference.description}</p><Quiet className="mt-3">No figure is available yet.</Quiet></>;
+/**
+ * One reference in full. It says what the figure is and isn't before anyone can mistake it for a valuation. `market` is
+ * the same reference in naira, where it is used for comparison.
+ */
+export function MarketReferenceDetails({ reference: found, market, chart }: { reference: MarketReference; market?: Market; chart?: ReactNode }) {
+  const { reference } = found;
+  if (found.status === "unavailable") return <Quiet>The market reference couldn&apos;t be loaded just now. Nothing else on this page is affected.</Quiet>;
+  if (found.status === "empty") return <><p className="text-sm">{reference.description}</p><Quiet className="mt-3">No figure is available yet.</Quiet></>;
 
-  const { figure } = market, flag = review(figure);
+  const { figure } = found, flag = review(figure);
+  const naira = market?.find(({ month }) => month === figure.month);
   return (
     <>
       <p className="text-2xl font-semibold tracking-tight">
         {formatMoney(figure.price, figure.currency)} <span className="text-sm font-normal tracking-normal text-muted-foreground">per tonne</span>
       </p>
+      {naira && <p className="mt-0.5 text-sm text-muted-foreground">About {formatEstimate(naira.price)} at that month&apos;s official rate</p>}
       {chart}
-      <p className={`text-sm ${chart ? "mt-5" : "mt-1"}`}>{figure.description}</p>
+      <p className={`text-sm ${chart ? "mt-5" : "mt-2"}`}>{figure.description}</p>
       {reference.notComparable && (
         <p className="mt-4 flex gap-3 rounded-xl bg-warn-soft p-4 text-sm">
           <AlertIcon className="text-warn" /><span><strong className="font-semibold text-warn">Warning.</strong> {reference.notComparable}</span>
@@ -46,7 +51,7 @@ export function MarketReferenceDetails({ market, chart }: { market: MarketRefere
       <dl className="mt-5 grid gap-3.5 border-t pt-4 text-sm">
         <Item label="Month covered">
           {formatMonth(figure.month)}{figure.change !== null && !flag && `, ${formatChange(figure.change)} on the previous figure`}
-          <span className={`block text-xs ${market.freshness === "stale" ? "font-medium text-warn" : "text-muted-foreground"}`}>{AGE[market.freshness]}</span>
+          <span className={`block text-xs ${found.freshness === "stale" ? "font-medium text-warn" : "text-muted-foreground"}`}>{AGE[found.freshness]}</span>
         </Item>
         {flag && <Item label="Check">{flag}</Item>}
         <Item label="Published">{formatDate(figure.publishedAt)}</Item>
@@ -54,22 +59,36 @@ export function MarketReferenceDetails({ market, chart }: { market: MarketRefere
         <Item label="Source">
           <TextLink href={figure.sourceUrl} target="_blank" rel="noreferrer">{figure.source}</TextLink>
           <span className="mt-1 block text-xs break-all text-muted-foreground">Series {figure.series}</span>
-          <span className="block text-xs text-muted-foreground">Price per tonne worked out by Prudent from the published value and weight.</span>
+          <span className="block text-xs text-muted-foreground">{SOURCES[reference.source].how}</span>
         </Item>
       </dl>
     </>
   );
 }
 
-/** The reference for one transaction's commodity. Nothing here is used in any calculation. */
-export async function MarketReferencePanel({ commodity, children }: { commodity: string; children?: ReactNode }) {
+/** A second source for the same commodity, folded away under its figure. */
+const Second = ({ reference }: { reference: MarketReference }) => (
+  <details className="mt-5 border-t pt-4 text-sm">
+    <summary className="cursor-pointer font-medium text-link outline-offset-2 focus-visible:outline-2">
+      Also from {SOURCES[reference.reference.source].name}{reference.status === "ok" && `: ${formatMoney(reference.figure.price, reference.figure.currency)} per tonne, ${formatMonth(reference.figure.month)}`}
+    </summary>
+    <div className="mt-4"><MarketReferenceDetails reference={reference} /></div>
+  </details>
+);
+
+/** What is published for one transaction's commodity, the reference its prices are compared with first. */
+export async function MarketReferencePanel({ commodity, market, children }: { commodity: string; market: Market | undefined; children?: ReactNode }) {
+  const [main, ...others] = await getMarketReferences(commodity);
   return (
     <Panel title="Market reference">
-      <MarketReferenceDetails market={await getMarketReference(commodity)} />
-      <p className="mt-4 border-t pt-4 text-xs text-muted-foreground">For information only. It isn&apos;t a valuation, and isn&apos;t used in exposure, repayments or risk alerts.</p>
+      {main ? <MarketReferenceDetails reference={main} market={market} /> : <Quiet>There is no market reference for {commodity}.</Quiet>}
+      {others.map((reference) => <Second key={reference.reference.source} reference={reference} />)}
+      <p className="mt-4 border-t pt-4 text-xs text-muted-foreground">
+        {main?.reference.benchmark
+          ? "A published reference, not a quote for these goods or a valuation. It's used to estimate profit and to raise price alerts, and never changes exposure or repayments."
+          : "For information only. It isn't a valuation, and isn't used in exposure, repayments or risk alerts."}
+      </p>
       {children}
     </Panel>
   );
 }
-
-export const CREDIT = `Source: ${SOURCE}. Prices per tonne worked out by Prudent from the published value and weight.`;

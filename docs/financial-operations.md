@@ -37,9 +37,11 @@ Exposure goes back up through the ordinary sum. Nothing about it is updated by h
   colleague's entry and asks the user to check. If they then enter it again, it is accepted, because
   two equal repayments can both be real. The correction is a reversal.
 - **One person can record or reverse without a second approval.** Every entry names them.
+- **Estimated profit isn't an accounting figure.** It assumes all the goods sell at one price, and leaves out tax and
+  the cost of finance. It never changes exposure or a repayment.
 - **Principal only, in naira.** Interest, fees and other currencies are not modelled.
-- **A transaction's capital, currency and parties are fixed when it is created.** There is no
-  correction for a mistake in those yet.
+- **A transaction's capital and parties are fixed once a report is published or a repayment recorded.**
+  Before that, Prudent can correct them. After it, a mistake means a new transaction.
 - **Successful repayments and reversals have been tested offline only**, against the project's real
   SQL, and with simultaneous requests on a real PostgreSQL. On the live project only refusals and
   reads are tested, so that no permanent test records are left there. Recommendations are the same.

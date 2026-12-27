@@ -1,12 +1,14 @@
 import "server-only";
 import { z } from "zod";
 import { outstandingExposure, procurement, totalRepaid } from "@/lib/calculations";
+import { investeeProfile, PROFILE_COLUMNS } from "@/lib/investees/data";
 import { createClient } from "@/lib/supabase/server";
 
 // Read as the signed-in user, so row-level security decides which rows come back.
 const COLUMNS = `
-  id, commodity, unit, capital_deployed, expected_volume, actual_volume, deviation_threshold_pct, created_at, verified_report_id, investor_org_id,
-  investee:organizations!transactions_investee_org_id_fkey(id, name),
+  id, commodity, unit, capital_deployed, expected_volume, actual_volume, deviation_threshold_pct, created_at, verified_report_id,
+  commercial_activity, starts_on, ends_on, purchase_price, selling_price, other_costs, priced_on, price_alert_pct,
+  investee:organizations!transactions_investee_org_id_fkey(${PROFILE_COLUMNS}),
   investor:organizations!transactions_investor_org_id_fkey(id, name),
   repayments(id, amount, recorded_at, reverses_id, reason, recorder:profiles!repayments_recorded_by_fkey(full_name))`;
 
@@ -46,9 +48,16 @@ const transaction = z
     deviation_threshold_pct: z.number(),
     created_at: z.string(),
     verified_report_id: z.string().nullable(),
-    investee: party,
-    investor_org_id: z.string(),
-    investor: party.nullable(), // The database does not show an investee who their investor is.
+    commercial_activity: z.string().nullable(),
+    starts_on: z.string().nullable(),
+    ends_on: z.string().nullable(),
+    purchase_price: z.number().nullable(),
+    selling_price: z.number().nullable(),
+    other_costs: z.number().nullable(),
+    priced_on: z.string().nullable(),
+    price_alert_pct: z.number(),
+    investee: investeeProfile,
+    investor: party,
     repayments: z.array(entry),
   })
   .transform((row) => ({
@@ -56,7 +65,11 @@ const transaction = z
     commodity: row.commodity,
     unit: row.unit,
     investee: row.investee,
-    investor: row.investor ?? { id: row.investor_org_id, name: "Not shown" },
+    investor: row.investor,
+    /** What the business is doing with the capital, and between which dates. */
+    activity: row.commercial_activity,
+    startsOn: row.starts_on,
+    endsOn: row.ends_on,
     createdAt: row.created_at,
     capitalDeployed: row.capital_deployed,
     /** Repayments and reversals, oldest first. */
@@ -70,6 +83,11 @@ const transaction = z
     verifiedReportId: row.verified_report_id,
     thresholdPct: row.deviation_threshold_pct,
     procurement: procurement(row.expected_volume, row.actual_volume, row.deviation_threshold_pct),
+    /** What the deal was planned on, in naira per unit of goods. The database holds all four or none. */
+    prices: row.purchase_price === null || row.selling_price === null || row.other_costs === null || row.priced_on === null
+      ? null : { purchase: row.purchase_price, selling: row.selling_price, otherCosts: row.other_costs, pricedOn: row.priced_on },
+    /** An alert is raised when the reference price has fallen by more than this since the month the deal was priced. */
+    priceAlertPct: row.price_alert_pct,
   }));
 
 export type Transaction = z.output<typeof transaction>;

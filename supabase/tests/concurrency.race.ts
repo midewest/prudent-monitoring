@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { TX, USERS, setUp } from "./harness";
+import { ORGS, TX, USERS, setUp } from "./harness";
 
 /**
  * Two people acting at the same moment, on a real Postgres with separate connections. The in-process
@@ -184,6 +184,44 @@ describe("a report changing while it is being verified", () => {
     const id = await report(await newTransaction(), 80);
     expect(await during(addEvidence(id, "a.pdf"), addEvidence(id, "b.pdf"))).not.toContain("ERROR");
     expect(await owner.run(`select count(*) from public.evidence_files where report_id = '${id}'`)).toBe("2");
+  });
+});
+
+describe("a transaction being corrected while someone else acts on it", () => {
+  const FIXED = "are fixed once a report is published or a repayment recorded", CHANGED = "changed after it was opened";
+  /** Moves the transaction to Investor B with a new capital, from the details it was created with. */
+  const correct = (tx: string, capital = 900) => `select public.update_transaction_details(id, investee_org_id, '${ORGS.investorB}', commodity, ${capital}, unit, null, null, null,
+    jsonb_build_object('investee', investee_org_id, 'investor', '${ORGS.investorA}', 'commodity', commodity, 'capital', 1000, 'unit', unit, 'activity', null, 'starts', null, 'ends', null))
+    from public.transactions where id = '${tx}'`;
+  const repay = (tx: string) => `select public.record_repayment('${tx}', 1000, 'NGN', '${randomUUID()}', 1000)`;
+  const milestone = (tx: string, amount: number) => `insert into public.milestones (transaction_id, title, due_date, target_repaid) values ('${tx}', 'race', '2027-01-01', ${amount})`;
+  const stands = (tx: string) => owner.run(`select trim_scale(capital_deployed), investor_org_id = '${ORGS.investorA}', (select count(*) from public.repayments where transaction_id = t.id) from public.transactions t where id = '${tx}'`);
+
+  it("is refused once a repayment or report is in progress, even one that measured nothing", async () => {
+    const tx = await newTransaction();
+    expect(await during(repay(tx), correct(tx))).toContain(FIXED);
+    expect(await stands(tx)).toBe("1000|t|1");
+    for (const measured of [80, "null"]) {
+      const other = await newTransaction();
+      const id = await report(other, measured as number, true);
+      expect(await during(signOff("publish", id, await version(id)), correct(other)), String(measured)).toContain(FIXED);
+      expect(await stands(other)).toBe("1000|t|0");
+    }
+  });
+  it("comes first when it was started first, and the repayment is checked against the new capital", async () => {
+    const tx = await newTransaction();
+    expect(await during(correct(tx), repay(tx))).toContain("ERROR");
+    expect(await stands(tx)).toBe("900|f|0");
+  });
+  it("isn't overwritten by a second person's correction", async () => {
+    const tx = await newTransaction();
+    expect(await during(correct(tx), correct(tx, 800))).toContain(CHANGED);
+    expect(await stands(tx)).toBe("900|f|0");
+  });
+  it("never leaves a repayment milestone above the capital, whichever comes first", async () => {
+    const [first, second] = [await newTransaction(), await newTransaction()];
+    expect(await during(correct(first), milestone(first, 1000))).toContain("cannot be more than the capital deployed");
+    expect(await during(milestone(second, 1000), correct(second))).toContain("a repayment milestone is more than this capital");
   });
 });
 
@@ -380,5 +418,80 @@ describe("two people updating or reviewing prices at once", () => {
     const id = await plain("replaced");
     expect(await during(update("replaced", 200, JANUARY, false), setWithdrawn(id, true), server)).not.toContain("ERROR");
     expect([await shown("replaced"), await decisions(id)]).toEqual(["100 false, 200 true", ["1", "0"]]);
+  });
+});
+
+describe("agreed prices, market prices and price alerts at once", () => {
+  const server = async () => { const session = new Session(); open.push(session); await session.run("set role service_role"); return session; };
+  let series: string;
+  /** Sesame per tonne in September and October 2026, in euros at 1,000 naira each. */
+  const market = (september: number, october: number, published: string) => `select public.record_price_update('${USERS.prudent}', 'Eurostat', 'x', '${published}', '${JSON.stringify([["2026-09-01", september], ["2026-10-01", october]].map(([month, value]) => (
+    { commodity: "Sesame", series_code: series, description: "x", month, trade_value: value, trade_quantity: 10, change_pct: null, implausible: false, unusual_move: false })))}')`;
+  const rates = (naira: number) => `select public.record_exchange_rates('${USERS.prudent}', 'x', 'x', '${JSON.stringify(["2026-09-01", "2026-10-01"].map((month) => ({ currency: "NGN", month, per_euro: naira })))}')`;
+  const deal = async (terms = "null, 10") => {
+    const id = await newTransaction();
+    await owner.run(`update public.transactions set commodity = 'Sesame', purchase_price = 1, selling_price = 2, other_costs = 0, (priced_on, price_alert_pct) = (select ${terms}) where id = '${id}' and ${!terms.startsWith("null")}`);
+    if (terms.startsWith("null")) await owner.run(`update public.transactions set commodity = 'Sesame' where id = '${id}'`);
+    return id;
+  };
+  const priceIt = (id: string, threshold = 10) => `update public.transactions set purchase_price = 1, selling_price = 2, other_costs = 0, priced_on = '2026-09-15', price_alert_pct = ${threshold} where id = '${id}'`;
+  const alerts = (id: string) => owner.run(`select coalesce(string_agg(status || ' ' || trim_scale(base_price) || ' to ' || trim_scale(latest_price) || ' over ' || trim_scale(threshold_pct), ', ' order by created_at), 'none')
+    from public.risk_alerts where transaction_id = '${id}' and kind = 'price_fall'`);
+  beforeAll(async () => { series = await owner.run("select private.benchmark_series('Sesame')"); });
+
+  it("saves each exchange rate once, and records both attempts", async () => {
+    expect(JSON.parse(await during(rates(1000), rates(1000), server))).toMatchObject({ rates_saved: 0, unchanged: 2, problems: [] });
+    expect(await owner.run("select count(*) || ' ' || sum(per_euro)::int from public.exchange_rates")).toBe("2 2000");
+    expect(await owner.run("select count(*) from public.audit_log where action = 'commodity_prices.rates_updated'")).toBe("2");
+  });
+  it("raises the alert whichever lands first, the agreed prices or the market's fall", async () => {
+    // Prudent changes the deal while the server saves prices, so the two connections differ.
+    for (const [dealFirst, published] of [[true, "2026-12-16T10:00:00Z"], [false, "2027-01-18T10:00:00Z"]] as const) {
+      const id = await deal(dealFirst ? "date '2026-09-15', 50" : undefined);
+      const prices = market(1000, dealFirst ? 800 : 700, published), terms = priceIt(id);
+      const people = dealFirst ? [() => signedIn("prudent"), server] : [server, () => signedIn("prudent")];
+      expect(await during(dealFirst ? terms : `${prices}`, dealFirst ? prices : `${terms}`, () => people.shift()!())).not.toContain("ERROR");
+      expect(await alerts(id)).toBe(`open 1000000 to ${dealFirst ? 800000 : 700000} over 10`);
+    }
+  });
+  it("opens one alert when eight people change the same deal together", async () => {
+    const id = await deal();
+    const everyone = await Promise.all(Array.from({ length: 8 }, () => signedIn("prudent")));
+    expect((await Promise.all(everyone.map((session, i) => session.run(priceIt(id, i + 1))))).join("")).not.toContain("ERROR");
+    expect((await alerts(id)).split(", ")).toHaveLength(1);
+    expect(await alerts(id)).toBe(`open 1000000 to 700000 over ${await owner.run(`select trim_scale(price_alert_pct) from public.transactions where id = '${id}'`)}`);
+  });
+  it("doesn't deadlock when a report is published during a market update", async () => {
+    const id = await deal("date '2026-09-15', 10"), draft = await report(id, 80, true);
+    const people = [() => signedIn("prudent"), server];
+    expect(await during(signOff("publish", draft, await version(draft)), market(1000, 650, "2027-02-16T10:00:00Z"), () => people.shift()!())).not.toContain("ERROR");
+    expect(await alerts(id)).toBe("open 1000000 to 650000 over 10");
+    expect(await owner.run(`select count(*) from public.risk_alerts where transaction_id = '${id}' and kind = 'shortfall' and status = 'open'`)).toBe("1");
+  });
+});
+
+describe("two people amending at once", () => {
+  const amend = (tx: string, original: string, volume: number) =>
+    `insert into public.monitoring_reports (transaction_id, summary, reported_volume, amends_id, amendment_reason) values ('${tx}', 'amended', ${volume}, '${original}', 'Misread')`;
+  const published = async (tx: string, amount: number) => {
+    const id = await report(tx, amount, true);
+    expect(await (await signedIn("prudent")).run(signOff("publish", id, await version(id)))).not.toContain("ERROR");
+    return id;
+  };
+  it("lets one start an amendment, and refuses the other", async () => {
+    const tx = await newTransaction(), original = await published(tx, 90);
+    expect(await during(amend(tx, original, 91), amend(tx, original, 92))).toContain("uq_amended_once");
+    expect(await owner.run(`select string_agg(reported_volume::int::text, ' ') from public.monitoring_reports where amends_id = '${original}'`)).toBe("91");
+  });
+  it("keeps the newer measurement when an old report's correction is published beside it, in either order", async () => {
+    for (const correctionFirst of [true, false]) {
+      const tx = await newTransaction(), original = await published(tx, 90);
+      await owner.run(amend(tx, original, 95));
+      const correction = await owner.run(`update public.monitoring_reports set status = 'verified' where amends_id = '${original}' returning id`), newer = await report(tx, 70, true);
+      const steps = [signOff("publish", correction, await version(correction)), signOff("publish", newer, await version(newer))];
+      if (!correctionFirst) steps.reverse();
+      expect(await during(steps[0], steps[1])).not.toContain("ERROR");
+      expect(await volume(tx)).toBe(`70 ${newer}`);
+    }
   });
 });

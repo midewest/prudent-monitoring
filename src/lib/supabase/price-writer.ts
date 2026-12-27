@@ -1,10 +1,11 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
-import type { Answer } from "@/lib/prices/eurostat";
+import type { Answer } from "@/lib/prices/observation";
+import type { Rates } from "@/lib/prices/rates";
 
 /*
  * The only file in the app that uses the service-role key. That key bypasses row-level security, so the
- * client never leaves this file: it offers three calls, and all go through database functions that check
+ * client never leaves this file: it offers four calls, and all go through database functions that check
  * the person, write the audit entry and accept nothing else. Call these only after requireRole("prudent"),
  * and only with figures the server fetched itself.
  */
@@ -42,7 +43,7 @@ function refusal({ error, status }: { error: { code?: string } | null; status: n
 
 export type Saved = { saved: { commodity: string; month: string; held?: boolean; unusual?: boolean; withdrawn?: boolean; previous?: number }[]; unchanged: number; problems: { commodity: string }[] };
 
-/** Saves what is new in Eurostat's answer, or records that the attempt failed. `actor` is who asked for it. */
+/** Saves what is new in a source's answer, or records that the attempt failed. `actor` is who asked for it. */
 export async function recordPriceUpdate(actor: string, source: string, url: string, answer: Answer) {
   const answered = await serviceClient().rpc("record_price_update", {
     p_actor: actor, p_source: source, p_source_url: url,
@@ -52,6 +53,17 @@ export async function recordPriceUpdate(actor: string, source: string, url: stri
     p_failure: answer.ok ? null : answer.failure,
   });
   return { result: answered.data as Saved | null, error: refusal(answered) };
+}
+
+/** The same, for exchange rates. */
+export async function recordRates(actor: string, source: string, url: string, answer: Rates) {
+  const answered = await serviceClient().rpc("record_exchange_rates", {
+    p_actor: actor, p_source: source, p_source_url: url,
+    p_rates: answer.ok ? answer.rates : [],
+    p_problems: answer.ok ? answer.problems : [{ problem: answer.reason }],
+    p_failure: answer.ok ? null : answer.failure,
+  });
+  return { result: answered.data as { rates_saved: number; problems: { commodity: string }[] } | null, error: refusal(answered) };
 }
 
 export async function recordPriceReview(actor: string, review: { id: string; from: string | null; decision: string; reason: string }) {

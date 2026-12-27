@@ -3,10 +3,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { AuditTimeline } from "@/app/prudent/audit-timeline";
+import { MilestoneSteps } from "@/app/prudent/milestone-steps";
 import { RecommendationSteps } from "@/app/prudent/recommendation-forms";
-import { Fact, Facts } from "@/components/facts";
 import { PlusIcon } from "@/components/icons";
+import { amendmentLabel } from "@/components/amendment-notice";
+import { DealPrices } from "@/components/deal-prices";
 import { MarketReferencePanel } from "@/components/market-reference";
+import { MilestonesPanel } from "@/components/milestones";
 import { PageHeader } from "@/components/page-header";
 import { PageLoading } from "@/components/page-loading";
 import { Columns, Panel, Quiet } from "@/components/panel";
@@ -19,12 +22,16 @@ import { ResetOnHide } from "@/components/reset-on-hide";
 import { RiskAlerts } from "@/components/risk-alerts";
 import { Table, Td, Th, Tr } from "@/components/table";
 import { TextLink } from "@/components/text-link";
+import { TransactionFacts } from "@/components/transaction-facts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { listAlerts } from "@/lib/alerts/data";
 import { listAudit } from "@/lib/audit/data";
 import { requireRole } from "@/lib/auth/access";
-import { formatDate, formatPercent, formatVolume } from "@/lib/format";
+import { formatDate, formatVolume } from "@/lib/format";
+import { listMilestones } from "@/lib/milestones/data";
+import { getMarkets } from "@/lib/prices/data";
+import { marketFor } from "@/lib/prices/deal";
 import { listRecommendations } from "@/lib/recommendations/data";
 import { listReports, type ListedReport } from "@/lib/reports/data";
 import { getTransaction, type Transaction } from "@/lib/transactions/data";
@@ -43,12 +50,13 @@ async function Details({ params }: Pick<PageProps<"/prudent/transactions/[id]">,
   await requireRole("prudent");
   const transaction = await getTransaction((await params).id);
   if (!transaction) notFound();
-  const [reports, alerts, recommendations, history] = await Promise.all([
+  const [reports, alerts, recommendations, history, milestones, markets] = await Promise.all([
     listReports(transaction.id), listAlerts({ transactionId: transaction.id }), listRecommendations({ transaction_id: transaction.id }),
-    listAudit({ transactionId: transaction.id, size: 5 }),
+    listAudit({ transactionId: transaction.id, size: 5 }), listMilestones([transaction]), getMarkets([transaction.commodity]),
   ]);
 
   const { id, investee, investor, commodity, outstanding } = transaction;
+  const market = marketFor(markets, commodity);
   return (
     <>
       <PageHeader
@@ -71,11 +79,21 @@ async function Details({ params }: Pick<PageProps<"/prudent/transactions/[id]">,
         main={(
           <>
             <RiskAlerts
-              alerts={alerts}
-              none={transaction.expectedVolume === null
-                ? "No expected volume is set, so shortfalls can't be monitored."
-                : `No alert is open. One is raised when verified procurement falls more than ${formatPercent(transaction.thresholdPct)} short of the expected volume.`}
+              alerts={alerts} transaction={transaction}
               source={(alert) => <TextLink href={`/prudent/reports/${alert.reportId}`}>See the report</TextLink>}
+            />
+            <MilestonesPanel
+              transaction={transaction} milestones={milestones} reports="/prudent/reports"
+              add={<Button asChild variant="outline" size="sm"><Link href={`/prudent/transactions/${id}/milestones/new`}><PlusIcon />Add milestone</Link></Button>}
+              steps={(milestone, titleId) => (
+                <ResetOnHide>
+                  <MilestoneSteps id={milestone.id} transaction={id} status={milestone.status} target={milestone.pct !== null} met={milestone.state === "met"} describedBy={titleId} />
+                </ResetOnHide>
+              )}
+            />
+            <DealPrices
+              transaction={transaction} market={market}
+              action={<TextLink href={`/prudent/transactions/${id}/prices`} className="text-sm">{transaction.prices ? "Change prices" : "Add agreed prices"}</TextLink>}
             />
             <Panel title="Repayments" flush action={outstanding > 0 ? undefined : <Badge variant="good">Fully repaid</Badge>}>
               <RepaymentHistory
@@ -101,13 +119,11 @@ async function Details({ params }: Pick<PageProps<"/prudent/transactions/[id]">,
         )}
         side={(
           <>
-            <Facts title="Assignment">
-              <Fact label="Investee">{investee.name}</Fact>
-              <Fact label="Investor">{investor.name}</Fact>
-              <Fact label="Commodity">{commodity}</Fact>
-              <Fact label="Created">{formatDate(transaction.createdAt)}</Fact>
-            </Facts>
-            <MarketReferencePanel commodity={commodity}>
+            <TransactionFacts
+              transaction={transaction} investee={<TextLink href={`/prudent/investees/${investee.id}`}>{investee.name}</TextLink>}
+              action={<TextLink href={`/prudent/transactions/${id}/details`} className="text-sm">Edit details</TextLink>}
+            />
+            <MarketReferencePanel commodity={commodity} market={market}>
               <TextLink href="/prudent/prices" className="mt-3 block text-sm">See all market references</TextLink>
             </MarketReferencePanel>
           </>
@@ -130,7 +146,7 @@ function Reports({ transaction, reports }: { transaction: Transaction; reports: 
                 <Tr key={report.id}>
                   <Td fill>
                     <TextLink href={`/prudent/reports/${report.id}`} className="block truncate font-medium">{report.summary || "No summary"}</TextLink>
-                    <span className="block text-muted-foreground">Drafted {formatDate(report.createdAt)}</span>
+                    <span className="block text-muted-foreground">{[amendmentLabel(report, reports), `Drafted ${formatDate(report.createdAt)}`].filter(Boolean).join(". ")}</span>
                   </Td>
                   <Td label="Status"><ReportStatus status={report.status} /></Td>
                   <Td amount label="Volume in report">

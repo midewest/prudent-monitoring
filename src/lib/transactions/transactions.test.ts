@@ -47,6 +47,7 @@ async function signIn(name: keyof typeof USERS) {
 
 const valid = {
   id: randomUUID(), investee: ORGS.alpha, investor: ORGS.investorB, commodity: "Cashew",
+  activity: "Buy cashew in Kogi and sell it for export.", starts: "2027-01-04", ends: "2027-08-31",
   capital: "25,000,000.50", expected: "1,200.5", unit: "MT", threshold: "12.5",
 };
 const create = (fields: Record<string, string> = {}, previous: NewTransactionState = null) => {
@@ -56,6 +57,52 @@ const create = (fields: Record<string, string> = {}, previous: NewTransactionSta
 };
 const saved = () => db.as("postgres", "select * from public.transactions where commodity = 'Cashew' order by created_at");
 const detail = (id: string) => ({ redirectedTo: `/prudent/transactions/${id}` });
+
+describe("the agreed prices", () => {
+  const typed = { purchase: "950,000", selling: "1,400,000.50", costs: "0", priced: "2026-09-20", alert: "12.5" };
+  const opened = { purchase_price: 940_000, selling_price: 1_350_000, other_costs: 60_000, priced_on: "2026-09-15", price_alert_pct: 10 };
+  const save = (fields: Record<string, string> = {}, seen: unknown = opened, id: string = TX.alpha) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries({ id, seen: JSON.stringify(seen), ...typed, ...fields })) form.set(name, value);
+    return orRedirect(app.actions.updatePrices(null, form));
+  };
+  it("are saved as typed, and audited in words", async () => {
+    await signIn("prudent");
+    expect(await save()).toEqual(detail(TX.alpha));
+    expect(await app.data.getTransaction(TX.alpha)).toMatchObject({ prices: { purchase: 950_000, selling: 1_400_000.5, otherCosts: 0, pricedOn: "2026-09-20" }, priceAlertPct: 12.5 });
+    const { listAudit } = await import("../audit/data"), { describe: inWords } = await import("../audit/describe");
+    expect(inWords((await listAudit({ transactionId: TX.alpha, size: 1 })).entries[0])).toEqual({ title: "Agreed prices changed", changes: [
+      { label: "Purchase price", from: "₦940,000 per MT", to: "₦950,000 per MT" }, { label: "Selling price", from: "₦1,350,000 per MT", to: "₦1,400,000.50 per MT" }, { label: "Other costs", from: "₦60,000 per MT", to: "₦0 per MT" },
+      { label: "Agreed on", from: "15 Sept 2026", to: "20 Sept 2026" }, { label: "Price alert threshold", from: "10%", to: "12.5%" },
+    ] });
+  });
+  it.each([["purchase", ["", "0", "-5", "abc", "1.234"]], ["selling", ["", "0"]], ["costs", ["", "-1"]], ["priced", ["", "soon", "2099-01-01"]], ["alert", ["", "101", "-1"]]])("explains what is wrong with %s, and saves nothing", async (field, bad) => {
+    await signIn("prudent");
+    for (const value of bad) expect(Object.keys((await save({ [field]: value }) as { errors: object }).errors), value).toEqual([field]);
+    expect(await app.data.getTransaction(TX.alpha)).toMatchObject({ prices: { purchase: 940_000 } });
+  });
+  it("aren't saved over a colleague's change", async () => {
+    await signIn("prudent");
+    await save();
+    expect(await save({ purchase: "1" })).toMatchObject({ outdated: true });
+    for (const seen of [{ ...opened, purchase_price: null }, "x", {}]) expect(await save({ purchase: "1" }, seen)).toMatchObject({ message: expect.any(String) });
+    expect(await app.data.getTransaction(TX.alpha)).toMatchObject({ prices: { purchase: 950_000 } });
+  });
+  it("can be recorded for a transaction that had none", async () => {
+    await signIn("prudent");
+    const id = randomUUID();
+    await create({ id });
+    expect((await app.data.getTransaction(id))?.prices).toBeNull();
+    expect(await save({}, { purchase_price: null, selling_price: null, other_costs: null, priced_on: null, price_alert_pct: 10 }, id)).toEqual(detail(id));
+    expect((await app.data.getTransaction(id))?.prices).toMatchObject({ purchase: 950_000 });
+  });
+  it("are Prudent's alone to change", async () => {
+    for (const who of ["investorA", "alpha"] as const) {
+      await signIn(who);
+      expect(await save(), who).toEqual({ redirectedTo: expect.stringMatching(/^\/invest/) });
+    }
+  });
+});
 
 describe("portfolio figures", () => {
   it("come from the stored records and match the demo scenario", async () => {
@@ -115,6 +162,7 @@ describe("creating a transaction", () => {
     expect(await create()).toEqual(detail(valid.id));
     expect(await saved()).toMatchObject([{
       id: valid.id, investee_org_id: ORGS.alpha, investor_org_id: ORGS.investorB, commodity: "Cashew",
+      commercial_activity: "Buy cashew in Kogi and sell it for export.",
       capital_deployed: "25000000.50", expected_volume: "1200.500", unit: "MT", deviation_threshold_pct: "12.50",
       currency: "NGN", created_by: USERS.prudent, actual_volume: null, verified_report_id: null,
     }]);
@@ -160,6 +208,9 @@ describe("creating a transaction", () => {
     ["threshold", ["", "-1", "100.01", "10.555"]],
     ["commodity", ["", "   ", "x".repeat(61)]],
     ["unit", ["", "x".repeat(13)]],
+    ["activity", ["", "  ", "x".repeat(301)]],
+    ["starts", ["", "2027-02-30", "31/01/2027", "0001-01-01"]],
+    ["ends", ["", "2027-01-03", "tomorrow"]],
     ["investee", ["", "not-an-id"]],
     ["investor", [""]],
   ] as const)("explains what is wrong with %s, keeps what was typed and saves nothing", async (field, bad) => {
@@ -211,7 +262,7 @@ describe("creating a transaction", () => {
 });
 
 describe("every page and action", () => {
-  it.each([["prudent", 9], ["investor", 3], ["investee", 3]])("in the %s area checks the role itself before reading anything", (role, atLeast) => {
+  it.each([["prudent", 16], ["investor", 3], ["investee", 3]])("in the %s area checks the role itself before reading anything", (role, atLeast) => {
     const pages = readdirSync(`src/app/${role}`, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith("page.tsx"));
     expect(pages.length).toBeGreaterThanOrEqual(atLeast);
     for (const file of pages) {
@@ -226,7 +277,7 @@ describe("every page and action", () => {
   it("that changes anything is for Prudent only, and checks that first", () => {
     const files = readdirSync("src/lib", { recursive: true, encoding: "utf8" })
       .map((file) => file.replaceAll("\\", "/")).filter((file) => file.endsWith("actions.ts") && file !== "auth/actions.ts");
-    expect(files.length).toBeGreaterThanOrEqual(4);
+    expect(files.length).toBeGreaterThanOrEqual(6);
     for (const file of files) {
       const actions = readFileSync(`src/lib/${file}`, "utf8").match(/export async function [^]*?\{\n.*/g) ?? [];
       expect(actions.length, file).toBeGreaterThan(0);

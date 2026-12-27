@@ -28,12 +28,14 @@ async function EditReport({ params }: Pick<Props, "params">) {
   if (report.status !== "draft") redirect(`/prudent/reports/${report.id}`);
   const transaction = await getTransaction(report.transactionId);
   if (!transaction) notFound();
+  const amends = report.amendsId && await getReport(report.amendsId);
   return (
-    <FormPage back={{ href: `/prudent/reports/${report.id}`, label: "Monitoring report" }} title="Edit draft report" note={`${transaction.investee.name}, ${transaction.commodity}`}>
+    <FormPage back={{ href: `/prudent/reports/${report.id}`, label: "Monitoring report" }} title={amends ? "Edit draft amendment" : "Edit draft report"} note={`${transaction.investee.name}, ${transaction.commodity}`}>
       <ResetOnHide>
         <ReportForm
           id={report.id} version={report.version} unit={transaction.unit}
-          initial={{ summary: report.summary ?? "", findings: report.findings ?? "", volume: report.reportedVolume?.toString() ?? "" }}
+          amends={amends ? { id: amends.id, measured: amends.reportedVolume !== null } : undefined}
+          initial={{ summary: report.summary ?? "", findings: report.findings ?? "", volume: report.reportedVolume?.toString() ?? "", reason: report.amendmentReason ?? "" }}
         />
       </ResetOnHide>
     </FormPage>

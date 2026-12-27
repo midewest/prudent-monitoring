@@ -1,7 +1,7 @@
 import "next/dist/server/node-environment-baseline";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { draft, ORGS, publishVolume, repay, reverse, SEEDED_REPORT, TestDb, TX, USERS, verify } from "../../supabase/tests/harness";
+import { draft, ORGS, publish, publishVolume, repay, reverse, SEEDED_REPORT, TestDb, TX, USERS, verify } from "../../supabase/tests/harness";
 import { databaseUsers, dataApi } from "@/test/data-api";
 import { startFakeSupabase } from "@/test/fake-supabase";
 import { markup, words as text } from "@/test/render";
@@ -167,14 +167,18 @@ describe("the investor's and investee's pages", () => {
       }
     }
   });
-  it("never tell an investee who their investor is, or that there are other investees", async () => {
+  it("tell an investee which investor has access, and nothing about other investors or investees", async () => {
     const { published } = await activity();
     await signIn("alpha");
     for (const page of [app.pages.PartyOverview({ role: "investee" }), app.pages.PartyTransaction({ role: "investee", id: TX.alpha }), app.pages.PartyReport({ role: "investee", id: published })]) {
       const html = await markup(page);
-      expect(html).not.toMatch(/Investor A|Horizon|Soybeans|Not shown/);
+      expect(html).not.toMatch(/Investor B|Horizon|Soybeans/);
       expect(html).not.toContain(ORGS.investorA);
     }
+    expect(await text(app.pages.PartyOverview({ role: "investee" }))).toContain("Investor A");
+    const transaction = await text(app.pages.PartyTransaction({ role: "investee", id: TX.alpha }));
+    expect(transaction).toContain("Financed by Investor A");
+    expect(transaction).toMatch(/Who has access Investor A.*can't be removed from this account/);
   });
   it("don't exist for someone else's transaction or report, or for one not published yet", async () => {
     const { published, secret, checked } = await activity();
@@ -184,6 +188,29 @@ describe("the investor's and investee's pages", () => {
     await Promise.all([transaction(TX.alpha), report(published), report(SEEDED_REPORT)].map((page) => expect(page).rejects.toThrow("not found")));
     await signIn("investorA");
     await Promise.all([transaction(TX.meridian), transaction(randomUUID()), transaction("x"), report(secret), report(checked)].map((page) => expect(page).rejects.toThrow("not found")));
+  });
+  it("link an amended report and its amendment to each other, with the reason, once it is published", async () => {
+    const [{ id }] = await db.as<{ id: string }>("prudent", "insert into public.monitoring_reports (transaction_id, summary, reported_volume, amends_id, amendment_reason) values ($1, 'Recounted', 92, $2, 'A ticket was missed') returning id", [TX.alpha, SEEDED_REPORT]);
+    const pages = async (role: "investor" | "investee") => ({
+      original: await markup(app.pages.PartyReport({ role, id: SEEDED_REPORT })), home: await text(app.pages.PartyOverview({ role })), deal: await text(app.pages.PartyTransaction({ role, id: TX.alpha })),
+    });
+    for (const [who, role] of [["investorA", "investor"], ["alpha", "investee"]] as const) {
+      await signIn(who);
+      expect(JSON.stringify(await pages(role)), who).not.toMatch(/mend(ed|ment)|Recounted|ticket was missed/);
+    }
+    await verify(db, id);
+    await publish(db, id);
+    for (const [who, role] of [["investorA", "investor"], ["alpha", "investee"]] as const) {
+      await signIn(who);
+      const { original, home, deal } = await pages(role), amendment = await markup(app.pages.PartyReport({ role, id }));
+      expect(original, who).toContain("This report has been amended.");
+      expect(original, who).toContain(`href="/${role}/reports/${id}"`);
+      expect(amendment, who).toContain("Amended monitoring report");
+      expect(amendment, who).toContain(`href="/${role}/reports/${SEEDED_REPORT}"`);
+      for (const page of [original, amendment, deal]) expect(page, who).toContain("A ticket was missed");
+      for (const page of [home, deal]) expect(page, who).toMatch(/Amendment\b[^]*Amended since\b/);
+      expect(deal, who).toContain("Amended monitoring report published");
+    }
   });
   it("keep a closed alert in the history, with when and why", async () => {
     await publishVolume(db, 95);

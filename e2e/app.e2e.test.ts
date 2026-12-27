@@ -346,7 +346,7 @@ describe.concurrent("repayments, risk alerts and recommendations", () => {
     const [supabase] = await Promise.all([direct("prudent"), browser.open("prudent")]);
     const [stored, alert, overview, transaction, repayment, terms] = await Promise.all([
       supabase.from("transactions").select("outstanding_principal").eq("id", alphaId).single<{ outstanding_principal: number }>(),
-      supabase.from("risk_alerts").select("*").eq("transaction_id", alphaId).eq("status", "open").single(),
+      supabase.from("risk_alerts").select("*").eq("transaction_id", alphaId).eq("kind", "shortfall").eq("status", "open").single(),
       ...["/prudent", ALPHA, `${ALPHA}/repayments/new`, `${ALPHA}/terms`].map((path) => browser.fetch(path)),
     ] as const);
     const money = new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", trailingZeroDisplay: "stripIfInteger" }).format(stored.data!.outstanding_principal);
@@ -363,10 +363,10 @@ describe.concurrent("repayments, risk alerts and recommendations", () => {
   it.each([["investora", "/investor"], ["alpha", "/investee"]])("keeps %s out of the forms and refuses anything sent from them", async (user, home) => {
     const [prudent, other] = [new Browser(), new Browser()];
     await Promise.all([prudent.open("prudent"), other.open(user)]);
-    for (const path of [`${ALPHA}/repayments/new`, `${ALPHA}/terms`]) {
+    for (const path of [`${ALPHA}/repayments/new`, `${ALPHA}/terms`, `${ALPHA}/prices`]) {
       const page = await other.fetch(path);
       expect(page.to).toBe(home);
-      expect(page.html).not.toMatch(/<h1|Amount received|Alert threshold/);
+      expect(page.html).not.toMatch(/<h1|Amount received|Alert threshold|Agreed purchase price/);
     }
     // The values are invalid, so nothing could be saved even if the role check failed.
     const wrong = { expected: "0", threshold: "200" };
@@ -379,7 +379,7 @@ describe.concurrent("repayments, risk alerts and recommendations", () => {
 
   it("shows the alert to the people on the transaction and to nobody else", async () => {
     const clients = await Promise.all(["investora", "alpha", "investorb"].map(direct));
-    const seen = await Promise.all(clients.map((client) => client.from("risk_alerts").select("deviation_pct, threshold_pct").eq("transaction_id", alphaId)));
+    const seen = await Promise.all(clients.map((client) => client.from("risk_alerts").select("deviation_pct, threshold_pct").eq("transaction_id", alphaId).eq("kind", "shortfall")));
     expect(seen.map((answer) => answer.data)).toEqual([[{ deviation_pct: 20, threshold_pct: 10 }], [{ deviation_pct: 20, threshold_pct: 10 }], []]);
   });
 
@@ -447,7 +447,7 @@ describe.concurrent("history, reversals and the read-only portals", () => {
     const [supabase] = await Promise.all([direct(user), browser.open(user)]);
     const [{ data: transaction }, { data: alert }] = await Promise.all([
       supabase.from("transactions").select("verified_report_id").eq("id", alphaId).single(),
-      supabase.from("risk_alerts").select("detail").eq("transaction_id", alphaId).eq("status", "open").single(),
+      supabase.from("risk_alerts").select("detail").eq("transaction_id", alphaId).eq("kind", "shortfall").eq("status", "open").single(),
     ]);
     const [overview, detail, report] = await Promise.all([area, `${area}/transactions/${alphaId}`, `${area}/reports/${transaction!.verified_report_id}`].map((path) => browser.fetch(path)));
     expect(overview.html).toContain(`href="${area}/transactions/${alphaId}"`);
@@ -457,8 +457,10 @@ describe.concurrent("history, reversals and the read-only portals", () => {
     for (const page of [overview, detail, report]) {
       expect(page).toMatchObject({ status: 200, to: undefined });
       expect(page.html).not.toMatch(/Prudent Admin|Investor B|Meridian|Record a repayment|\/reverse"|\/prudent\//);
-      if (user === "alpha") expect(page.html).not.toMatch(/Investor A|Horizon/);
+      if (user === "alpha") expect(page.html).not.toContain("Horizon");
     }
+    // An investee sees which investor has access to its records.
+    if (user === "alpha") expect(detail.html).toMatch(/Who has access[\s\S]*Investor A/);
   });
 
   it("tells Investor B nothing about Investor A's transaction, and nobody about a record that doesn't exist", async () => {
@@ -506,11 +508,11 @@ describe.concurrent("history, reversals and the read-only portals", () => {
 describe.concurrent("market references", () => {
   const SESAME = "Nigerian-origin sesame: EU import unit value, not a Nigerian domestic market price.";
 
-  it("shows Prudent all three, with what they are, and simulated records kept apart", async () => {
+  it("shows Prudent all four, with what they are, and simulated records kept apart", async () => {
     const browser = new Browser();
     await browser.open("prudent");
     const [page, transaction] = await Promise.all(["/prudent/prices", ALPHA].map((path) => browser.fetch(path)));
-    for (const words of [SESAME, "not a Nigerian-origin price", "Lithium carbonate", "Update from Eurostat", "Simulated records"]) expect(page.html).toContain(words);
+    for (const words of [SESAME, "not a Nigerian-origin price", "Lithium carbonate", "Not a Nigerian price", "Update market data", "Exchange rates", "Simulated records"]) expect(page.html).toContain(words);
     expect(transaction.html).toContain(SESAME);
   });
 
@@ -519,9 +521,9 @@ describe.concurrent("market references", () => {
     const [supabase] = await Promise.all([direct(user), browser.open(user)]);
     const [prices, transaction] = await Promise.all(["/prudent/prices", `${home}/transactions/${ALPHA.split("/").pop()}`].map((path) => browser.fetch(path)));
     expect(prices.to).toBe(home);
-    expect(prices.html).not.toMatch(/Update from Eurostat|Simulated/);
+    expect(prices.html).not.toMatch(/Update market data|Simulated/);
     expect(transaction.html).toContain(SESAME);
-    expect(transaction.html).not.toMatch(/Update from Eurostat|Simulated/);
+    expect(transaction.html).not.toMatch(/Update market data|Change prices|Simulated/);
     // Row-level security, not the page, is what hides the held and simulated ones.
     const { data, error } = await supabase.from("commodity_prices").select("is_simulated, is_published");
     expect(error).toBeNull();
@@ -533,13 +535,15 @@ describe.concurrent("market references", () => {
     const update = { p_actor: randomUUID(), p_source: "x", p_source_url: "x", p_published_at: null, p_observations: [], p_failure: "test" };
     const review = { p_actor: randomUUID(), p_price: randomUUID(), p_from: null, p_decision: "accepted", p_reason: "x" };
     const withdraw = { p_actor: randomUUID(), p_price: randomUUID(), p_withdraw: true, p_reason: "x" };
+    const rates = { p_actor: randomUUID(), p_source: "x", p_source_url: "x", p_rates: [], p_failure: "test" };
     for (const client of await Promise.all(["prudent", "investora", "alpha"].map(direct))) {
-      for (const refused of await Promise.all([client.rpc("record_price_update", update), client.rpc("review_price", review), client.rpc("set_price_withdrawn", withdraw)])) {
+      for (const refused of await Promise.all([client.rpc("record_price_update", update), client.rpc("review_price", review), client.rpc("set_price_withdrawn", withdraw), client.rpc("record_exchange_rates", rates)])) {
         expect(refused.error).toMatchObject({ code: "42501", message: expect.stringMatching(/^permission denied for function/) });
       }
       const row = { commodity: "Test", price: -1, currency: "EUR", unit: "MT", source: "x", observed_at: "2026-10-01T00:00:00Z" };
       expect((await client.from("commodity_prices").insert(row)).error?.code).toBe("42501");
       expect((await client.from("commodity_prices").update({ price: -1 }).eq("id", randomUUID())).error?.code).toBe("42501");
+      expect((await client.from("exchange_rates").insert({ currency: "NGN", month: "2026-10-01", per_euro: -1, source: "x", source_url: "x" })).error?.code).toBe("42501");
     }
   });
 });

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { reviewPrice, updatePrices, withdrawPrice, type ReviewState, type UpdateState } from "@/lib/prices/actions";
 
-/** Asks the server to fetch from Eurostat. The browser sends nothing but the request. */
+/** Asks the server to fetch from each source. The browser sends nothing but the request. */
 export function UpdateButton() {
   const [state, action, pending] = useActionState<UpdateState>(async () => {
     try {
@@ -19,7 +19,7 @@ export function UpdateButton() {
   }, null);
   return (
     <form action={action} className="flex max-w-xs flex-col items-start gap-2 lg:items-end lg:text-right">
-      <Button type="submit" disabled={pending}>{pending ? "Asking Eurostat…" : "Update from Eurostat"}</Button>
+      <Button type="submit" disabled={pending}>{pending ? "Asking the sources…" : "Update market data"}</Button>
       <p role="status" className={`text-sm empty:hidden ${state?.tone === "problem" ? "text-destructive" : ""}`}>{pending ? "This can take up to half a minute." : state?.message}</p>
     </form>
   );

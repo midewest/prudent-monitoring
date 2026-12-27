@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { NewRecommendation, RecommendationSteps } from "@/app/prudent/recommendation-forms";
+import { AmendmentNotice } from "@/components/amendment-notice";
 import { Fact, Facts } from "@/components/facts";
 import { Findings } from "@/components/findings";
 import { PageHeader } from "@/components/page-header";
@@ -19,7 +20,8 @@ import { alertEffect } from "@/lib/alerts/effect";
 import { deviationPct, procurement } from "@/lib/calculations";
 import { formatDate, formatPercent, formatVolume } from "@/lib/format";
 import { listRecommendations } from "@/lib/recommendations/data";
-import { getReport, type Report } from "@/lib/reports/data";
+import { amendmentsOf, setsVolume } from "@/lib/reports/amendments";
+import { getReport, listReports, type ListedReport, type Report } from "@/lib/reports/data";
 import { getTransaction, type Transaction } from "@/lib/transactions/data";
 import { EvidenceList, EvidenceUpload } from "./evidence";
 import { Steps } from "./steps";
@@ -39,24 +41,29 @@ async function Details({ params }: Pick<PageProps<"/prudent/reports/[id]">, "par
   const report = await getReport((await params).id);
   const transaction = report && await getTransaction(report.transactionId);
   if (!transaction) notFound();
-  const recommendations = await listRecommendations({ report_id: report.id });
+  const [recommendations, reports] = await Promise.all([listRecommendations({ report_id: report.id }), listReports(transaction.id)]);
+  const amendments = amendmentsOf(report, reports);
 
   const { unit, expectedVolume, verifiedVolume, investee, investor } = transaction;
   const { status, reportedVolume } = report;
   return (
     <>
-      <PageHeader back={{ href: `/prudent/transactions/${transaction.id}`, label: investee.name }} title="Monitoring report" status={<ReportStatus status={status} />}>
+      <PageHeader back={{ href: `/prudent/transactions/${transaction.id}`, label: investee.name }} title={report.amendsId ? "Amended monitoring report" : "Monitoring report"} status={<ReportStatus status={status} />}>
         {`${transaction.commodity}, financed by ${investor.name}`}
       </PageHeader>
+      <AmendmentNotice {...amendments} reason={report.amendmentReason} reports="/prudent/reports" />
 
       <section className="panel mt-7 grid gap-x-10 gap-y-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-center" aria-label="Next step">
         <ReportStages status={status} />
         <div className="lg:border-l lg:pl-10">
           <p className="max-w-[68ch] text-sm">{NEXT_STEP[status](transaction)}</p>
+          {status === "published" && !amendments.correctedBy && (
+            <Button asChild variant="outline" className="mt-4"><Link href={`/prudent/transactions/${transaction.id}/reports/new?amends=${report.id}`}>Amend this report</Link></Button>
+          )}
           {status !== "published" && (
             <div className="mt-4">
               <ResetOnHide>
-                <Steps id={report.id} version={report.version} status={status} publishing={<Consequences {...{ report, transaction }} />}>
+                <Steps id={report.id} version={report.version} status={status} publishing={<Consequences {...{ report, transaction, reports }} />}>
                   {status === "draft" && <Button asChild variant="outline"><Link href={`/prudent/reports/${report.id}/edit`}>Edit draft</Link></Button>}
                 </Steps>
               </ResetOnHide>
@@ -111,7 +118,7 @@ async function Details({ params }: Pick<PageProps<"/prudent/reports/[id]">, "par
                 {verifiedVolume === null ? "None yet" : formatVolume(verifiedVolume, unit)}
                 {status === "published" && reportedVolume !== null && (
                   <span className="block text-muted-foreground">
-                    {transaction.verifiedReportId === report.id ? "From this report" : "From a later report"}
+                    {transaction.verifiedReportId === report.id ? "From this report" : "From another report"}
                   </span>
                 )}
               </Fact>
@@ -136,19 +143,21 @@ const VOLUME_LABEL: Record<Report["status"], string> = {
 const NEXT_STEP: Record<Report["status"], (transaction: Transaction) => string> = {
   draft: () => "Only Prudent can see this draft. Check the figures and evidence below, then verify the report. Verifying doesn't publish it.",
   verified: ({ investor, investee }) => `Verified, and still visible only to Prudent. Publishing shares it with ${investor.name} and ${investee.name}.`,
-  published: ({ investor, investee }) => `Shared with ${investor.name} and ${investee.name}. A published report can't be changed. To correct it, publish a new one.`,
+  published: ({ investor, investee }) => `Shared with ${investor.name} and ${investee.name}. A published report can't be changed. To correct it, publish an amendment that links back to it.`,
 };
 
 /** What publishing will do, in figures, before it is confirmed. */
-function Consequences({ report, transaction }: { report: Report; transaction: Transaction }) {
+function Consequences({ report, transaction, reports }: { report: Report; transaction: Transaction; reports: ListedReport[] }) {
   const { unit, verifiedVolume, investor, investee } = transaction;
-  const after = report.reportedVolume;
+  // An amendment to a report that a newer measurement has replaced corrects the record and moves nothing else.
+  const after = setsVolume(report, reports, transaction.verifiedReportId) ? report.reportedVolume : null;
   const alert = after !== null && alertEffect(transaction.procurement, procurement(transaction.expectedVolume, after, transaction.thresholdPct));
   const files = report.evidence.length;
   return (
     <>
       <p>
-        {after === null ? "This report has no measurement, so the verified volume stays as it is."
+        {after === null && report.reportedVolume !== null ? "A newer report has measured these goods since the one this amends, so the verified volume stays as it is."
+          : after === null ? "This report has no measurement, so the verified volume stays as it is."
           : verifiedVolume === null ? <>The verified volume will be set to <strong className="text-foreground">{formatVolume(after, unit)}</strong>.</>
           : after === verifiedVolume ? <>The verified volume stays at <strong className="text-foreground">{formatVolume(after, unit)}</strong>, now from this report.</>
           : <>The verified volume will change from {formatVolume(verifiedVolume, unit)} to <strong className="text-foreground">{formatVolume(after, unit)}</strong>.</>}

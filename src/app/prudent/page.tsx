@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { CommodityExposure } from "@/components/commodity-exposure";
 import { PlusIcon } from "@/components/icons";
+import { MilestonesToWatch } from "@/components/milestones";
 import { PageHeader } from "@/components/page-header";
 import { PageLoading } from "@/components/page-loading";
 import { Panel, Quiet } from "@/components/panel";
@@ -12,6 +14,8 @@ import { listAlerts } from "@/lib/alerts/data";
 import { requireRole } from "@/lib/auth/access";
 import { portfolioTotals } from "@/lib/calculations";
 import { formatNaira } from "@/lib/format";
+import { listMilestones } from "@/lib/milestones/data";
+import { getMarkets } from "@/lib/prices/data";
 import { listTransactions, type Transaction } from "@/lib/transactions/data";
 
 export const metadata: Metadata = { title: "Portfolio overview" };
@@ -27,6 +31,7 @@ export default function OverviewPage() {
 async function Overview() {
   await requireRole("prudent");
   const [transactions, alerts] = await Promise.all([listTransactions(), listAlerts("open")]);
+  const [milestones, markets] = await Promise.all([listMilestones(transactions), getMarkets(transactions.map((t) => t.commodity))]);
   const empty = transactions.length === 0;
   return (
     <>
@@ -42,6 +47,8 @@ async function Overview() {
               <OpenAlerts alerts={alerts} transactions={transactions} area="/prudent" />
               <ByInvestor transactions={transactions} />
             </div>
+            <CommodityExposure transactions={transactions} markets={markets} />
+            <MilestonesToWatch milestones={milestones} transactions={transactions} area="/prudent" />
             <TransactionTable transactions={transactions} viewer="prudent" />
           </>
         )}

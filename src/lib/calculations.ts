@@ -88,6 +88,27 @@ export function procurement(
   };
 }
 
+/**
+ * What selling a volume of goods should earn at a given price, before tax and finance costs. An estimate: only the
+ * volume can be verified. `price`, `purchase` and `otherCosts` are per unit of goods, in naira.
+ */
+export function saleEstimate({ volume, price, purchase, otherCosts }: { volume: number; price: number; purchase: number; otherCosts: number }) {
+  const sales = toKobo(volume * price), costs = toKobo(volume * purchase) + toKobo(volume * otherCosts);
+  return { sales: sales / 100, costs: costs / 100, profit: (sales - costs) / 100, marginPct: sales > 0 ? ((sales - costs) / sales) * 100 : null };
+}
+
+/** How far one price is above another, in per cent. Negative means below. */
+export const gapPct = (price: number, against: number) => (price / against - 1) * 100;
+
+/**
+ * What the outstanding principal rests on: the goods at the market's price. `cover` is their value over the principal, and
+ * `fallPct` how far the price can fall before they are worth less than it (negative if they already are). Null once repaid.
+ */
+export function priceExposure({ volume, price, outstanding }: { volume: number; price: number; outstanding: number }) {
+  const value = toKobo(volume * price) / 100;
+  return { value, cover: outstanding > 0 ? value / outstanding : null, fallPct: outstanding > 0 && value > 0 ? (1 - outstanding / value) * 100 : null };
+}
+
 /** Validate a repayment before recording it. Returns an error message, or null if valid. */
 export function validateRepayment(args: {
   amount: number;
@@ -101,4 +122,29 @@ export function validateRepayment(args: {
     return "Repayment cannot exceed the outstanding principal.";
   }
   return null;
+}
+
+export const MILESTONE_STATES = ["overdue", "upcoming", "met", "withdrawn"] as const;
+export type MilestoneState = (typeof MILESTONE_STATES)[number];
+
+/**
+ * How a milestone stands. One with a target is met by the transaction's own figures: verified procurement, or
+ * everything repaid so far, less reversals. So a correction to either moves it back by itself. Any other is met once a
+ * published report confirms it. `today` and `dueDate` are calendar days such as 2027-01-31, and the due day itself still counts.
+ */
+export function milestoneProgress(
+  milestone: { status: "pending" | "completed" | "withdrawn"; dueDate: string; targetVolume: number | null; targetRepaid: number | null },
+  figures: { verifiedVolume: number | null; repaid: number },
+  today: string,
+): { state: MilestoneState; reached: number | null; pct: number | null } {
+  const { status, dueDate, targetVolume, targetRepaid } = milestone;
+  const target = targetVolume ?? targetRepaid;
+  const reached = targetVolume !== null ? figures.verifiedVolume ?? 0 : targetRepaid !== null ? figures.repaid : null;
+  // Compared in whole thousandths, like the volumes and kobo they come from.
+  const met = target === null || reached === null ? status === "completed" : Math.round(reached * 1000) >= Math.round(target * 1000);
+  return {
+    state: status === "withdrawn" ? "withdrawn" : met ? "met" : dueDate < today ? "overdue" : "upcoming",
+    reached,
+    pct: target === null || reached === null ? null : Math.min(Math.max((reached / target) * 100, 0), 100),
+  };
 }
